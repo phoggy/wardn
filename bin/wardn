@@ -58,6 +58,7 @@ usage() {
 main() {
     init "${@}"
     showHeader
+    useParentSession || ensureLatestCLI # before any prompt, so that a restore's prompts come close together
     [[ -n ${restoreFile} ]] && openBackup # first, so that the vault is unlocked on the server the backup came from
     prepareVault
     if [[ -n ${restoreFile} ]]; then
@@ -217,17 +218,18 @@ showHeader() {
 }
 
 prepareVault() {
-    if ! useParentSession; then
-        ensureLatestCLI
-        unlockVault
-    fi
+    (( usingParentSession )) || unlockVault
     syncVault
 }
 
+# Succeeds, setting usingParentSession, if WARDN_USE_PARENT_SESSION is set and the BW_SESSION it gives is unlocked.
+
 useParentSession() {
-    if [[ ${WARDN_USE_PARENT_SESSION} && ${BW_SESSION} ]]; then
+    declare -gi usingParentSession=0
+    if [[ -n ${WARDN_USE_PARENT_SESSION} && -n ${BW_SESSION} ]]; then
         if [[ ${ sessionStatus; } == unlocked ]]; then
             echo "Skipping login, parent session appears valid${doneCheck}"
+            usingParentSession=1
             return 0
         fi
     fi
@@ -445,7 +447,11 @@ openBackup() {
     local backupMb; backupMb="${ du -sm "${restoreFile}" | gawk '{print $1}'; }"
     prepareSecureWorkDir $(( backupMb * 20 + 64 ))
 
-    echo "Preparing backup. You will be prompted for your private key passphrase if encrypted."
+    if (( usingParentSession )); then
+        echo "Preparing backup. You will be asked for your valt key's passphrase."
+    else
+        echo "Preparing backup. You will be asked for your valt key's passphrase, then to log in to Bitwarden."
+    fi
     local backupServer
     extractVaultBackup -i "${identityFile}" -o "${secureWorkDir}" -s backupServer "${restoreFile}" || fail
     if (( ! vaultUrlGiven )) && [[ -n ${backupServer} && ${backupServer} != "${vaultUrl}" ]]; then
@@ -455,20 +461,73 @@ openBackup() {
     saveIncludedFiles
 }
 
-# Saves the files the backup includes (see --include), if any, next to it: they are still encrypted, so need no
-# secure storage. A directory already there is left as it is.
+# Saves the files the backup includes (see --include), if any, next to it, in BACKUP-included: they are still
+# encrypted, so need no secure storage. Files already there are kept: files missing from it are added, and if any
+# file there differs from the backup's (e.g. from another backup), the backup's are saved to BACKUP-included-2 (or
+# -3, ...) instead, so that one directory always has them all. Sets includedFilesMessage to what to show about them
+# once the restore is done, since their notes may need the restored vault (see showSavedIncludedFiles).
 
 saveIncludedFiles() {
+    declare -g includedFilesMessage=''
+    declare -g includedFilesDir=''
     local includedDir="${secureWorkDir}/included"
     [[ -d ${includedDir} ]] || return 0
-    local destDir="${restoreFile%.valt}-included"
-    if [[ -e ${destDir} ]]; then
-        show "The backup's included files were not saved:" bold "${ tildePath "${destDir}"; }" "already exists."
-        return 0
+    local firstDir="${restoreFile%.valt}-included" destDir n=1
+    destDir="${firstDir}"
+    while [[ -e ${destDir} ]] && _includedFilesDiffer "${includedDir}" "${destDir}"; do
+        (( n++ ))
+        destDir="${firstDir}-${n}"
+    done
+    ensureDir "${destDir}"
+
+    local file saved=0 kept=0
+    for file in "${includedDir}"/*; do
+        [[ -f ${file} ]] || continue
+        if [[ -e ${destDir}/${file##*/} ]]; then
+            (( kept++ ))
+        else
+            cp -p "${file}" "${destDir}/" || fail "could not save ${file##*/} to ${ tildePath "${destDir}"; }"
+            (( saved++ ))
+        fi
+    done
+
+    local where; where="${ show bold blue "${ tildePath "${destDir}"; }"; }"
+    local message=''
+    (( n > 1 )) && message="${ show nl bold blue "${ tildePath "${firstDir}"; }" "has files that differ from this backup's, so" \
+                                    "it was left as it is."; }"$'\n'$'\n'
+    if (( saved == 0 )); then
+        message+="${ show "The files this backup includes are already saved, still encrypted, in ${where}:"; }"
+    elif (( kept )); then
+        message+="${ show "Saved the files this backup includes, still encrypted, to ${where}" \
+                          " (which had some of them already):"; }"
+    else
+        message+="${ show "Saved the files this backup includes, still encrypted, to ${where}" glue ":"; }"
     fi
-    cp -Rp "${includedDir}" "${destDir}" || fail "could not save the included files to ${ tildePath "${destDir}"; }"
-    show "Saved the files this backup includes, still encrypted, to" bold "${ tildePath "${destDir}"; }" glue ":"
-    showIncludedFiles "${destDir}"
+    includedFilesMessage="${message}"
+    includedFilesDir="${destDir}"
+}
+
+# Succeeds if dir is not a directory, or has a file that differs from the file of the same name in includedDir.
+
+_includedFilesDiffer() {
+    local includedDir="$1" dir="$2" file
+    [[ -d ${dir} ]] || return 0
+    for file in "${includedDir}"/*; do
+        [[ -f ${file} && -e ${dir}/${file##*/} ]] || continue
+        cmp -s "${file}" "${dir}/${file##*/}" || return 0
+    done
+    return 1
+}
+
+# Shows what saveIncludedFiles did, if the backup includes files: where they are, and each one's note. Shown once: at
+# the end of a restore, or on exit if it stops before then.
+
+showSavedIncludedFiles() {
+    [[ -n ${includedFilesMessage:-} ]] || return 0
+    local message="${includedFilesMessage}"
+    includedFilesMessage=''
+    showIncludedFiles "${includedFilesDir}" "${message}"
+    return 0
 }
 
 restoreVault() {
@@ -581,6 +640,7 @@ restoreVault() {
     echo
     local suffix; suffix="${ (( attachmentsCount > 0 )) && echo ' and attachments.' || echo '.'; }"
     echo "You may need to logout/login to see all restored items${suffix}"
+    showSavedIncludedFiles
 }
 
 nextSpinner() {
@@ -779,6 +839,7 @@ logoutFromVault() {
 
 cleanup() {
     logoutFromVault # the secure work dir is removed by rayvn on exit
+    showSavedIncludedFiles # if a restore stopped before showing them
 }
 
 updateCLI () { # TODO: harden and expose command!
