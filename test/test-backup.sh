@@ -9,8 +9,7 @@ main() {
     testBackupTimeZone
     testBackupRejectsMixedRecipients
     testBackupIgnoresDuplicateRecipients
-    testBackupIncludesFiles
-    testBackupFailsOnForeignInclude
+    testBackupIncludedFilesExtract
     testLegacyBackupRestores
     testIsLegacyVaultBackup
     testExtractWithWrongKeyFails
@@ -144,32 +143,21 @@ newIncludeFile() {
     rm "${dir}/${name}"
 }
 
-# Files given with --include are in the restored backup's included/, still encrypted
+# An older backup's included files (under included/, as --include put them) extract with it, still encrypted
 
-testBackupIncludesFiles() {
+testBackupIncludedFilesExtract() {
     local vaultDir; newVaultDir vaultDir
-    local includeDir; includeDir="${ makeTempDir; }"
-    newIncludeFile "${includeDir}" tokens.2fas "${keyFile}"
+    mkdir "${vaultDir}/included" || fail
+    newIncludeFile "${vaultDir}/included" tokens.2fas "${keyFile}"
     local backupDir; backupDir="${ makeTempDir; }"
-    local backup; backup="${ newVaultBackup -i "${keyFile}" -R "${pubFile}" --include "${includeDir}" \
-        --include-max-age 90 -n included -o "${backupDir}" "${vaultDir}" 2> /dev/null; }" || fail "backup failed"
+    local backup; backup="${ newVaultBackup -i "${keyFile}" -R "${pubFile}" -n included -o "${backupDir}" \
+        "${vaultDir}" 2> /dev/null; }" || fail "backup failed"
 
     local restoreDir; restoreDir="${ makeTempDir; }"
     extractVaultBackup -i "${keyFile}" -o "${restoreDir}" "${backup}" > /dev/null 2>&1 || fail "extract failed"
     assertVaultRestored "${restoreDir}"
     assertFile "${restoreDir}/included/tokens.2fas.age.minisig"
     assertEqual 'secret tokens.2fas' "${ decrypt -i "${keyFile}" "${restoreDir}/included/tokens.2fas.age"; }"
-}
-
-# A file signed by another key fails the backup, rather than being left out
-
-testBackupFailsOnForeignInclude() {
-    local vaultDir; newVaultDir vaultDir
-    local includeDir; includeDir="${ makeTempDir; }"
-    newIncludeFile "${includeDir}" forged.txt "${otherKeyFile}"
-    local output; output="${ ( newVaultBackup -i "${keyFile}" -R "${pubFile}" --include "${includeDir}" -n forged \
-        -o "${ makeTempDir; }" "${vaultDir}" > /dev/null ) 2>&1; }" && fail "the backup must fail"
-    assertContains 'is not signed by this key' "${output}"
 }
 
 testLegacyBackupRestores() {
@@ -271,5 +259,5 @@ testDownloadVaultAttachmentsSkipsFailures() {
     assertFileDoesNotExist "${dir}/item-1/my.backup_2.key"
 }
 
-source rayvn.up 'rayvn/test' 'valt/keys' 'wardn/backup'
+source rayvn.up 'rayvn/test' 'valt/keys' 'wardn/backup' 'wardn/vault'
 main "$@"

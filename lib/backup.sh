@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Vault backup archives.
+# Vault backups in the format wardn made before it used valt backups (a wardn vault backup, or a legacy age encrypted
+# tar file): restoring them, and making them (for tests).
 # Use via: require 'wardn/backup'
 
 # ◇ Create a vault backup: a valt secure archive (signed and encrypted) of the contents of a directory. The archive file
@@ -11,8 +12,7 @@
 #
 # · USAGE
 #
-#   newVaultBackup -i PATH (-r RECIPIENT | -R PATH)... -n NAME [-z ZONE] [-u URL] [--include PATH]...
-#                  [--include-max-age DAYS] -o DIR SOURCE
+#   newVaultBackup -i PATH (-r RECIPIENT | -R PATH)... -n NAME [-z ZONE] [-u URL] -o DIR SOURCE
 #
 #   -i, --identity PATH        The valt key file used to sign the backup.
 #   -r, --recipient RECIPIENT  Encrypt to the specified RECIPIENT (age public key). Can be repeated.
@@ -21,10 +21,6 @@
 #   -z, --zone ZONE            The time zone for the timestamp: 'local', 'UTC' or a name such as 'America/Los_Angeles'
 #                              (default: local).
 #   -u, --url URL              The Bitwarden server the vault was exported from, e.g. https://vault.bitwarden.eu.
-#   --include PATH             Include an encrypted file (.valt or .age), or all of them in a directory, still
-#                              encrypted, under included/; each must be signed by, and openable with, the -i key (see
-#                              newSecureArchive in 'valt/archive'). Can be repeated.
-#   --include-max-age DAYS     Warn about included files last modified more than DAYS days ago.
 #   -o, --output-dir DIR       The directory to write the backup to.
 #   SOURCE (dir)               The directory whose contents are backed up.
 
@@ -34,8 +30,7 @@ newVaultBackup() {
     while (( $# )); do
         case "$1" in
             -u | --url) shift; serverUrl="$1" ;;
-            -i | --identity | -r | --recipient | -R | --recipient-file | -n | --name | -z | --zone | -o | --output-dir | \
-            --include | --include-max-age)
+            -i | --identity | -r | --recipient | -R | --recipient-file | -n | --name | -z | --zone | -o | --output-dir)
                 archiveArgs+=("$1" "$2"); shift ;;
             -*) invalidArgs "unknown option: $1" ;;
             *) [[ -z ${sourceDir} ]] || invalidArgs "unexpected argument: $1"; sourceDir="$1" ;;
@@ -109,60 +104,7 @@ isLegacyVaultBackup() {
     isAgeEncryptedFile "$1"
 }
 
-# ◇ Download the attachments of vault items into a directory, as DIR/ITEM_ID/FILE_NAME: the layout that restore
-#   expects, with the original file names. Only items that 'bw export' includes are downloaded: those not in an
-#   organization or in the trash. An attachment that cannot be downloaded is skipped and not counted, so that a count
-#   lower than expected can be warned about. A second attachment with the same name in an item gets a _2 (_3, ...)
-#   suffix before its extension. The vault must be unlocked.
-#
-# · ARGS
-#
-#   itemsStrRef (stringRef)  Name of var holding the items, as output by 'bw list items'.
-#   dir (dir)                The existing directory to download into.
-#   countRef (intRef)        Name of var to receive the number of attachments downloaded.
-
-downloadVaultAttachments() {
-    local -n itemsStrRef=$1
-    local dir="$2"
-    local -n countRef=$3
-    local itemId attachmentId fileName itemDir file
-    countRef=0
-
-    # Ids are safe to read as tab separated values, but file names could hold tabs or newlines, so get each separately
-
-    while IFS=$'\t' read -r itemId attachmentId; do
-        fileName="${ echo "${itemsStrRef}" | jq -r --arg item "${itemId}" --arg attachment "${attachmentId}" \
-            '.[] | select(.id == $item) | .attachments[] | select(.id == $attachment) | .fileName'; }"
-        itemDir="${dir}/${itemId}"
-        ensureDir "${itemDir}"
-        _uniqueAttachmentPath "${itemDir}" "${fileName//\//_}" file
-        if bw get attachment "${attachmentId}" --itemid "${itemId}" --output "${file}" < /dev/null > /dev/null 2>&1 && [[ -f ${file} ]]; then
-            (( countRef++ ))
-        else
-            debug "could not download attachment ${attachmentId} of item ${itemId}"
-            rm -f "${file}"
-        fi
-    done < <(echo "${itemsStrRef}" | jq -r \
-        '.[] | select(.organizationId == null and .deletedDate == null) | .id as $id | .attachments[]? | [$id, .id] | @tsv')
-}
-
 PRIVATE_CODE="--+-+-----+-++(-++(---++++(---+( ⚠️ BEGIN 'wardn/backup' PRIVATE ⚠️ )+---)++++---)++-)++-+------+-+--"
-
-# Sets the named var to the path for an attachment file in an item's directory: DIR/NAME, or if that exists
-# DIR/BASE_2.EXT (_3, ...), where EXT is the part after the last dot (none for a name like .profile).
-
-_uniqueAttachmentPath() {
-    local dir="$1" name="$2"
-    local -n pathRef=$3
-    local base="${name}" ext=''
-    [[ ${name} == ?*.* ]] && { base="${name%.*}"; ext=".${name##*.}"; }
-    local n=1
-    pathRef="${dir}/${name}"
-    while [[ -e ${pathRef} ]]; do
-        (( n++ ))
-        pathRef="${dir}/${base}_${n}${ext}"
-    done
-}
 
 _init_wardn_backup() {
     require 'valt/archive' 'valt/decrypt'

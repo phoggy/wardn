@@ -6,32 +6,27 @@
 # shellcheck disable=SC2120
 usage() {
     echo
-    show bold "Create a backup of a Bitwarden vault or restore a vault from one, as a" cyan "valt" bold "secure archive."
+    show bold "Create a backup of a Bitwarden vault or restore a vault from one, as a" cyan "valt" bold "backup."
     echo
     show "Usage:" bold blue "${scriptName}" "backup [-i IDENTITY] [-r RECIPIENT]... [-R PATH]... [--no-self] [-b BACKUP_DIR] [-z ZONE]"
-    show "      " "                [--include PATH]... [--no-include]"
-    show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY]"
+    show "      " "                [-u URL] [-p PREFIX] [-l] [-y]"
+    show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY] [-u URL]"
     echo
     echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are never stored."
     echo "Using an API key simplifies login, requiring only master password input rather than full credentials. This is"
-    echo "enabled by setting the BW_CLIENTID and BW_CLIENTSECRET environment variables, for details see"
+    echo "enabled by setting the BW_CLIENTID, BW_CLIENTSECRET and BW_CLIENTEMAIL environment variables, for details see"
     show blue "https://bitwarden.com/help/personal-api-key/" glue "."
     echo
-    show "Backups are valt secure archives (see" blue "${valtProjectUrl}" glue "): encrypted with" cyan "age" "and signed with your valt"
-    show "key, so that tampering is detected on restore. Your own public key (the .pub file next to the identity) is always a"
-    show "recipient unless --no-self is given; create a valt key pair with" blue "valt keys" glue ". Backups made by earlier versions"
-    echo "of wardn (age encrypted tar files) can still be restored, with any age identity."
+    show "A backup is a valt backup (see" blue "${valtProjectUrl}" glue "): one secure archive, encrypted with" cyan "age" "and signed with"
+    show "your valt key, so that tampering is detected on restore. It holds the vault (valt's" bold "wardn/bitwarden" "source), and the"
+    show "sources in VALT_BACKUP_SOURCES too, e.g." bold "2fas" "for 2FAS authenticator tokens, so that everything needed to"
+    show "recover is in one place (see" blue "valt sources" glue "). Your own public key (the .pub file next to the identity) is"
+    show "always a recipient unless --no-self is given; create a valt key pair with" blue "valt keys" glue ". Backups made by earlier"
+    echo "versions of wardn can still be restored."
     echo
     show bold green "Note" "Both operations store" italic "unencrypted" "vault data temporarily. It is kept in memory (RAM backed storage)"
     show "rather than on disk, so that it cannot be recovered after it is deleted: storage set up by" blue "rayvn-tmp" glue ", /dev/shm on"
-    echo "Linux, or else a RAM disk created for the purpose on macOS. If none is available you will be asked whether to"
-    echo "continue using disk storage, from which deleted files may still be recoverable."
-    echo
-    echo "A backup can also include other encrypted files, still encrypted, so that everything needed to recover is in one"
-    show "place, e.g. an authenticator app's export encrypted with" blue "valt encrypt" glue ": secure archives (.valt) and"
-    echo ".age files, or all of them in a directory, from --include and WARDN_INCLUDE_PATH. Each must be signed by, and"
-    echo "openable with, your key, or the backup fails; wardn warns about any not modified for WARDN_INCLUDE_MAX_AGE_DAYS"
-    echo "days (default: 90). Restoring saves them, still encrypted, next to the backup."
+    echo "Linux, or else a RAM disk created for the purpose on macOS."
     echo
     echo "Options:"
     echo
@@ -46,10 +41,8 @@ usage() {
     echo "                                 such as 'America/Los_Angeles' (default: local, the system time zone)."
     show "    -u, --url URL                Set the URL for the Bitwarden server (default:" blue "${defaultServerUrl}" glue \
          "; for a"
-    echo "                                 restore, the server the backup was made from, if it says)."
-    echo "    --include PATH               Include an encrypted file (.valt or .age), or all of them in a directory, in the"
-    echo "                                 backup, as well as those in WARDN_INCLUDE_PATH. May be repeated."
-    echo "    --no-include                 Ignore WARDN_INCLUDE_PATH for this backup."
+    echo "                                 restore, the server the backup was made from)."
+    echo "    -y, --yes                    Answer yes to the other sources' questions, e.g. whether to take a new 2FAS export."
     echo "    -l, --login                  Force full login even if API key environment variables are set."
     showCommonOptions --column 33 --env-vars envVars
     bye "${@}"
@@ -58,31 +51,26 @@ usage() {
 main() {
     init "${@}"
     showHeader
-    useParentSession || ensureLatestCLI # before any prompt, so that a restore's prompts come close together
-    [[ -n ${restoreFile} ]] && openBackup # first, so that the vault is unlocked on the server the backup came from
-    prepareVault
+    useParentVaultSession || checkBitwardenCli # before any prompt, so that the prompts come close together
     if [[ -n ${restoreFile} ]]; then
-        restoreVault
+        restoreBackup
     else
-        backupVault
+        createBackup
     fi
 }
 
 init() {
     declare -gr defaultIdentityFile="${ defaultValtKeyFile; }"
     declare -gr defaultServerUrl='https://vault.bitwarden.com'
-    declare -gr vaultFileName='vault.json'
-    declare -gr importVaultFileName='import-vault.json'
-    declare -gr attachmentsDirName='attachments'
-    declare -gr restoreNoteName='🔥 Restored Vault'
-    declare -gr doneCheck=". ${successCheckMark}"
+    declare -gr bitwardenSource='wardn/bitwarden'
     declare -gAr envVars=(
         ['BW_CLIENTID']="Bitwarden API key."
         ['BW_CLIENTSECRET']="Bitwarden API key secret."
+        ['BW_CLIENTEMAIL']="The email address of the account BW_CLIENTID is for (required with it)."
         ['WARDN_BACKUP_DIR']="Default backup destination directory."
         ['WARDN_BACKUP_PREFIX']="Default backup file name prefix."
-        ['WARDN_INCLUDE_PATH']="Encrypted files or directories to include in backups, separated by ':'."
-        ['WARDN_INCLUDE_MAX_AGE_DAYS']="Warn about included files older than this many days (default: 90)."
+        ['WARDN_SERVER_URL']="The Bitwarden server, as -u gives it (default: ${defaultServerUrl}; for a restore, the backup's)."
+        ['VALT_BACKUP_SOURCES']="Other sources to back up with the vault, separated by spaces, e.g. '2fas' (see 'valt sources')."
     )
 
     namePrefix="${WARDN_BACKUP_PREFIX}"
@@ -91,23 +79,23 @@ init() {
     vaultUrlGiven=0
     restoreFile=
     operation=
+    yes=0
+
+    # Variables that are no longer used: say so rather than silently ignore them
 
     [[ -n ${WARDN_SECURE_TEMP_DIR:-} ]] && warn "WARDN_SECURE_TEMP_DIR is no longer used: RAM backed storage is used for" \
         "the unencrypted vault data whenever possible."
-
-    # WARDN_RECIPIENT and WARDN_IDENTITY were replaced by your valt key always being a recipient, and valt's default
-    # key: say so rather than silently ignore them
-
     [[ -n ${WARDN_RECIPIENT:-} ]] && warn "WARDN_RECIPIENT is no longer used: your valt key is always a recipient;" \
         "use -r or -R for others."
     [[ -n ${WARDN_IDENTITY:-} ]] && warn "WARDN_IDENTITY is no longer used: use 'valt default-key' to set the default" \
         "key, or -i."
+    [[ -n ${WARDN_INCLUDE_PATH:-} || -n ${WARDN_INCLUDE_MAX_AGE_DAYS:-} ]] && warn "WARDN_INCLUDE_PATH and" \
+        "WARDN_INCLUDE_MAX_AGE_DAYS are no longer used: back up other data with valt's sources, e.g." \
+        "VALT_BACKUP_SOURCES='2fas' (see 'valt sources')."
 
     recipients=()
     identityFile="${defaultIdentityFile}"
     noSelf=0
-    includePaths=()
-    noInclude=0
 
     (( $# )) || usage
 
@@ -123,13 +111,14 @@ init() {
             -R | --recipients-file) shift; assertFile "${1}" "recipients file"; recipients+=('-R' "${1}") ;;
             -i | --identity | --identity-file) shift; identityFile="${1}" ;;
             --no-self) noSelf=1 ;;
-            --include) shift; [[ -n ${1:-} ]] || usage "--include requires a path"; includePaths+=("${1}") ;;
-            --no-include) noInclude=1 ;;
+            --include | --no-include) usage "${1} is no longer used: back up other data with valt's sources, e.g." \
+                "VALT_BACKUP_SOURCES='2fas' (see 'valt sources')" ;;
             -b | --backup-dir) shift; setDirVar backupDir "${1}" "backup dir path" ;;
             -p | --prefix) shift; namePrefix="${1}" ;;
             -z | --zone) shift; timeZone="${1}"; timeStamp "${timeZone}" > /dev/null ;;
             -u | --url) shift; vaultUrl="${1}"; vaultUrlGiven=1 ;;
-            -l | --login) unset BW_CLIENTID BW_CLIENTSECRET BW_SESSION WARDN_DEV_BW_PWD ;;
+            -y | --yes) yes=1 ;;
+            -l | --login) unset BW_CLIENTID BW_CLIENTSECRET BW_CLIENTEMAIL BW_SESSION WARDN_DEV_BW_PWD ;;
             --update) updateCLI; exit 0 ;;
             --debug*) setDebug "$@"; shift $? ;;
             -h | --help) usage ;;
@@ -141,23 +130,22 @@ init() {
     done
 
     [[ -n ${operation} ]] || usage "Specify backup or restore."
-
-    if [[ -z ${backupDir} ]]; then
-        if [[ -n ${WARDN_BACKUP_DIR} ]]; then
-             setDirVar backupDir "${WARDN_BACKUP_DIR}"
-        else
-            usage "Secure backup directory not specified."
-        fi
-    fi
-
-    [[ -n ${vaultUrl} ]] || vaultUrl="${defaultServerUrl}"
-
     [[ -f ${identityFile} ]] || usage "identity file not found: ${ tildePath "${identityFile}"; } (create one with 'valt keys')"
+    if [[ -z ${vaultUrl} && -n ${WARDN_SERVER_URL:-} ]]; then
+        vaultUrl="${WARDN_SERVER_URL}"
+        vaultUrlGiven=1
+    fi
+    [[ -n ${vaultUrl} ]] || vaultUrl="${defaultServerUrl}"
+    (( vaultUrlGiven )) && export WARDN_SERVER_URL="${vaultUrl}" # the bitwarden source's server, for this run
 
     if [[ -z ${restoreFile} ]]; then
 
         # backup: your own public key is a recipient unless --no-self
 
+        if [[ -z ${backupDir} ]]; then
+            [[ -n ${WARDN_BACKUP_DIR} ]] || usage "Secure backup directory not specified."
+            setDirVar backupDir "${WARDN_BACKUP_DIR}"
+        fi
         if (( ! noSelf )); then
             local selfPublicKey="${identityFile%.${valtPrivateKeySuffix}}.${valtPublicKeySuffix}"
             [[ -f ${selfPublicKey} ]] || usage "public key not found: ${ tildePath "${selfPublicKey}"; } (or use --no-self)"
@@ -165,46 +153,12 @@ init() {
         fi
         (( ${#recipients[@]} )) || usage "--no-self requires at least one --recipient or --recipients-file"
         assertCompatibleRecipients "${recipients[@]}" # before logging in and exporting the vault
-        setIncludeArgs
         [[ -n ${namePrefix} ]] || namePrefix="${USER}"
         declare -gr backupName="${namePrefix}-backup"
-    else
-
-        # restore
-
-        declare -gr backupName="${ basename ${restoreFile} | cut -d'.' -f1-3; }"
     fi
 
     checkProjectDependencies 'wardn'
-
     addExitHandler cleanup
-}
-
-# Sets includeArgs, the newVaultBackup args for the files to include: those in WARDN_INCLUDE_PATH (unless --no-include)
-# and from --include, each checked to exist before logging in (valt checks the rest when it creates the backup).
-
-setIncludeArgs() {
-    declare -ga includeArgs=()
-    local -a paths=()
-    if (( ! noInclude )) && [[ -n ${WARDN_INCLUDE_PATH:-} ]]; then
-        local -a fromEnv=()
-        IFS=':' read -r -a fromEnv <<< "${WARDN_INCLUDE_PATH}"
-        local path
-        for path in "${fromEnv[@]}"; do
-            [[ -n ${path} ]] && paths+=("${path/#\~/${HOME}}")
-        done
-    fi
-    paths+=("${includePaths[@]}")
-    (( ${#paths[@]} )) || return 0
-
-    local maxAge="${WARDN_INCLUDE_MAX_AGE_DAYS:-90}"
-    [[ ${maxAge} =~ ^[0-9]+$ ]] || usage "WARDN_INCLUDE_MAX_AGE_DAYS must be a number of days: ${maxAge}"
-    local path
-    for path in "${paths[@]}"; do
-        [[ -e ${path} ]] || usage "file to include not found: ${ tildePath "${path}"; }"
-        includeArgs+=(--include "${path}")
-    done
-    includeArgs+=(--include-max-age "${maxAge}")
 }
 
 showHeader() {
@@ -217,264 +171,112 @@ showHeader() {
     fi
 }
 
-prepareVault() {
-    (( usingParentSession )) || unlockVault
-    syncVault
+# Backs up the vault, and the sources in VALT_BACKUP_SOURCES, as a valt backup.
+
+createBackup() {
+    local -a sources=("${bitwardenSource}") others=()
+    read -r -a others <<< "${VALT_BACKUP_SOURCES:-}"
+    sources+=("${others[@]}")
+    local -a args=(-i "${identityFile}" "${recipients[@]}" -o "${backupDir}" -n "${backupName}" -z "${timeZone}")
+    (( yes )) && args+=(-y)
+
+    local backupFile
+    newSourceBackup -b backupFile "${args[@]}" "${sources[@]}"
+    local size; size=${ du -h "${backupFile}" | cut -d' ' -f2 | cut -d $'\t' -f1; }
+    echo
+    show bold green "Vault backed up to" "${ tildePath "${backupFile}"; }" bold green "size:" bold "${size}"
 }
 
-# Succeeds, setting usingParentSession, if WARDN_USE_PARENT_SESSION is set and the BW_SESSION it gives is unlocked.
+# Restores a backup: a valt backup with valt, or one made by an earlier wardn (see restoreOldBackup).
 
-useParentSession() {
-    declare -gi usingParentSession=0
-    if [[ -n ${WARDN_USE_PARENT_SESSION} && -n ${BW_SESSION} ]]; then
-        if [[ ${ sessionStatus; } == unlocked ]]; then
-            echo "Skipping login, parent session appears valid${doneCheck}"
-            usingParentSession=1
+restoreBackup() {
+    local rayvnTest_ValtKeyPassphrase="${rayvnTest_ValtKeyPassphrase}" # asked for once, for both steps below
+    if ! isLegacyVaultBackup "${restoreFile}"; then
+        prepareValtKey "${identityFile}"
+        local kind; kind="${ backupKind "${restoreFile}"; }"
+        if [[ ${kind} == 'valt backup' ]]; then
+            restoreSourceBackup "${restoreFile}" -i "${identityFile}"
             return 0
         fi
     fi
+    restoreOldBackup
+}
+
+# Outputs the kind a secure archive's manifest says it is (e.g. 'valt backup', 'wardn vault backup'), or nothing.
+
+backupKind() {
+    local dir; dir="${ makeTempDir; }"
+    declare -g archiveKind=''
+    extractSecureArchive -i "${identityFile}" -o "${dir}" --manifest-handler readArchiveKind "$1" > /dev/null || fail
+    echo "${archiveKind}"
+}
+
+# The manifest handler for backupKind: notes the kind, and stops the extract.
+
+readArchiveKind() {
+    archiveKind="${ jq -r '.kind // empty' "$1"; }"
     return 1
 }
 
-ensureLatestCLI() {
-    local bwPath spinnerId
-    bwPath=${ binaryPath bw "bitwarden client 'bw' not found!"; }
+# Restores a backup made by wardn 0.2 and earlier: a wardn vault backup (vault.json, attachments and included files),
+# or a legacy age encrypted tar file. It is extracted first, so that one that cannot be opened stops the restore early,
+# and so that the vault is unlocked on the Bitwarden server the backup was made from, unless -u was given.
 
-    startSpinner spinnerId "Checking Bitwarden CLI version"
-
-    local soakDays=14 daysAgo
-    if (( inNix )); then
-        local installedVersion
-        installedVersion=${ bw --version; }
-        if _bwReleaseDaysAgo "${installedVersion}" daysAgo && (( daysAgo < soakDays )); then
-            stopSpinner spinnerId ": ${ show yellow "${bwPath}" "at ${installedVersion} (Nix, ${daysAgo}d old)"; }"
-            echo
-            show "Bitwarden CLI ${installedVersion} was released ${daysAgo} day(s) ago."
-            show "Soak period (${soakDays} days) has not elapsed — consider waiting before using this build."
-            echo
-        else
-            stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} at ${installedVersion} (Nix)${doneCheck}"
-        fi
-    elif command -v brew &> /dev/null; then
-        if HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --dry-run bitwarden-cli 2>&1 | grep -q "already installed"; then
-            stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} is up to date (via brew) at ${ bw --version; }${doneCheck}"
-        else
-            local latestVersion
-            latestVersion=${ brew info --json bitwarden-cli 2> /dev/null | jq -r '.[0].versions.stable'; }
-            if [[ -n ${latestVersion} && ${latestVersion} != 'null' ]] && _bwReleaseDaysAgo "${latestVersion}" daysAgo && (( daysAgo < soakDays )); then
-                stopSpinner spinnerId ": ${ show yellow "${bwPath}" "update available (${daysAgo}d old, ${soakDays}d soak)"; }"
-                echo
-                show "Bitwarden CLI ${latestVersion} was released ${daysAgo} day(s) ago."
-                show "Skipping upgrade: soak period (${soakDays} days) has not elapsed — supply chain protection."
-                show "To upgrade now:" blue "HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade bitwarden-cli"
-                echo
-            else
-                stopSpinner spinnerId ": ${ show bold red "${bwPath}" "is out of date." ;}"
-                echo
-                echo "Try executing: HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade bitwarden-cli"
-                bye
-            fi
-        fi
-    else
-        stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} at ${ bw --version; }${doneCheck}"
-    fi
-}
-
-# Return 0 and set daysRef to the number of days since the given bitwarden-cli version was
-# published on GitHub. Returns 1 if the release date cannot be determined.
-_bwReleaseDaysAgo() {
-    local version="$1"
-    local -n daysRef=$2
-    local json releasedAt releaseEpoch nowEpoch
-
-    json=${ curl -sf --max-time 10 \
-        -H 'Accept: application/vnd.github.v3+json' \
-        "https://api.github.com/repos/bitwarden/clients/releases/tags/cli-v${version}"; } || return 1
-
-    releasedAt=${ printf '%s' "${json}" | jq -r '.published_at'; }
-    [[ -n ${releasedAt} && ${releasedAt} != 'null' ]] || return 1
-
-    if (( onMacOS )); then
-        releaseEpoch=${ date -juf '%Y-%m-%dT%H:%M:%SZ' "${releasedAt}" '+%s'; } || return 1
-    else
-        releaseEpoch=${ date -d "${releasedAt}" '+%s'; } || return 1
-    fi
-    nowEpoch=${ date -u '+%s'; }
-    daysRef=$(( (nowEpoch - releaseEpoch) / 86400 ))
-}
-
-sessionStatus() {
-    bw status | jq -r '.status'
-}
-
-unlockVault() {
-    local spinnerId
-    startSpinner spinnerId "Unlocking vault"
-
-    logoutFromVault force # just in case there is an active session
-    declare -gx BW_SESSION
-
-    bw config server "${vaultUrl}" &> /dev/null
-
-    if [[ -n ${BW_CLIENTID} ]]; then
-
-        # Use api key to login
-        debug "login with api key"
-        bw login --apikey > /dev/null || fail "login with api key failed"
-
-        # Unlock vault
-
-        openVault unlock
-
-    else
-
-        # Login and unlock without api key
-
-        debug "login with credentials"
-        openVault login
-    fi
-    [[ -n ${BW_SESSION} ]] || fail "unlock failed"
-}
-
-openVault() {
-    local command=$1
-    declare -g BW_SESSION=
-    if [[ -n ${WARDN_DEV_BW_PWD} ]]; then
-        useDevPassword ${command}
-    else
-        useCredentials ${command}
-    fi
-}
-
-useDevPassword() {
-    local command=$1
-    debug "useDevPassword ${command}"
-    [[ ${command} == login ]] && stopSpinner spinnerId ". Credentials required..."
-    BW_SESSION="${ assertCommand --error "Failed to ${command} vault" bw ${command} --raw --passwordenv WARDN_DEV_BW_PWD; }"
-    [[ ${command} == unlock ]] && stopSpinner spinnerId "${doneCheck}"
-}
-
-useCredentials() {
-    local command=$1
-    stopSpinner spinnerId ". Credentials required..."
-    debug "useCredentials ${command}"
-    for retryIndex in {1..3}; do
-        BW_SESSION="${ bw ${command} --raw; }" && break
-    done
-}
-
-syncVault() {
-    local spinnerId
-    startSpinner spinnerId "Syncing vault"
-    bw sync > /dev/null || fail
-    stopSpinner spinnerId "${doneCheck}"
-}
-
-_stripBracketLines() {
-    echo "$1" | grep -v '^\[.*\]$' | gsed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}'
-}
-
-# Create the secure work dir (secureWorkDir, with vaultFile and attachmentsDir) of at least sizeMb, for the
-# unencrypted vault data. Unless the user agrees, stop if it cannot be RAM backed.
-
-prepareSecureWorkDir() {
-    local sizeMb=$1
-    local tempDir isRamBacked
-    makeSecureTempDir tempDir isRamBacked "${sizeMb}"
+restoreOldBackup() {
+    local backupMb; backupMb="${ du -sm "${restoreFile}" | gawk '{print $1}'; }"
+    local workDir isRamBacked
+    makeSecureTempDir workDir isRamBacked $(( backupMb * 20 + 64 ))
     if (( ! isRamBacked )); then
-        require 'rayvn/prompt'
         local choice
         warn "Could not create RAM backed storage for the unencrypted vault data."
         show "   It will be stored on disk and deleted on exit, but deleted files may still be recoverable." nl
         confirm "Do you want to continue?" no yes choice || bye
         (( choice == 0 )) && bye
     fi
-    cd "${tempDir}" || fail
-    declare -gr secureWorkDir="${ makeDir "${tempDir}" "${backupName}"; }"
-    declare -gr vaultFile="${secureWorkDir}/${vaultFileName}"
-    declare -gr attachmentsDir="${ makeDir "${secureWorkDir}" "${attachmentsDirName}"; }"
-}
 
-backupVault() {
-    local items itemsCount expectedCount attachmentsCount
-    local spinnerId
-
-    # Size the secure work dir for the export (about the size of the item list) and attachments, with room to spare
-
-    items="${ bw list items; }" || fail
-    local attachmentBytes; attachmentBytes="${ echo "${items}" | jq '[.[] | .attachments[]? | .size | tonumber] | add // 0'; }"
-    prepareSecureWorkDir $(( ( ${#items} * 2 + attachmentBytes ) / 1048576 * 2 + 64 ))
-
-    # Export the vault, then download each attachment into attachments/ITEM_ID/FILE_NAME, the layout restore needs to
-    # attach them to the imported items. Not bw's zip export: bw 2026.10.1 (at least) names attachment folders after items
-    # rather than their ids, and changes the file names. Attachments of items in organizations are not exported.
-
-    startSpinner spinnerId "Backing up vault"
-    bw export --raw --format json > "${vaultFile}" || fail
-    downloadVaultAttachments items "${attachmentsDir}" attachmentsCount
-
-    itemsCount="${ jq '.items // [] | length' "${vaultFile}"; }"
-    expectedCount="${ echo "${items}" | jq '[.[] | select(.organizationId == null and .deletedDate == null) | .attachments[]?] | length'; }"
-
-    stopSpinner spinnerId "${doneCheck}" # before creating the archive, which prompts for the key passphrase
-
-    # Any attachment that could not be downloaded is skipped, so check that none are missing
-
-    (( attachmentsCount < expectedCount )) && warn "Only ${attachmentsCount} of ${expectedCount} attachments were exported."
-
-    debug "creating secure archive, recipients=${recipients[*]}"
-    local backupFile
-    backupFile="${ newVaultBackup -i "${identityFile}" "${recipients[@]}" "${includeArgs[@]}" -n "${backupName}" \
-        -z "${timeZone}" -u "${vaultUrl}" -o "${backupDir}" "${secureWorkDir}"; }" || fail
-    local size; size=${ du -h "${backupFile}" | cut -d' ' -f2 | cut -d $'\t' -f1; }
-
-    if (( attachmentsCount > 0 )); then
-        echo "Backed up ${itemsCount} items and ${attachmentsCount} attachments. ${successCheckMark}"
-    else
-        echo "Backed up ${itemsCount} items. ${successCheckMark}"
-    fi
-    logoutFromVault show
-    echo
-    show bold green "Vault backed up to" "${ tildePath "${backupFile}"; }" bold green "size:" bold "${size}"
-}
-
-# Extracts the backup to restore into secureWorkDir (restore STEP 1), before the vault is unlocked, so that a backup
-# that cannot be opened stops the restore early, and so that the vault is unlocked on the Bitwarden server the backup
-# was made from, unless -u was given. The vault data compresses well, and is imported and exported again, so allow for
-# several times the backup's size.
-
-openBackup() {
-    local backupMb; backupMb="${ du -sm "${restoreFile}" | gawk '{print $1}'; }"
-    prepareSecureWorkDir $(( backupMb * 20 + 64 ))
-
-    if (( usingParentSession )); then
+    if usingParentVaultSession; then
         echo "Preparing backup. You will be asked for your valt key's passphrase."
     else
         echo "Preparing backup. You will be asked for your valt key's passphrase, then to log in to Bitwarden."
     fi
     local backupServer
-    extractVaultBackup -i "${identityFile}" -o "${secureWorkDir}" -s backupServer "${restoreFile}" || fail
+    extractVaultBackup -i "${identityFile}" -o "${workDir}" -s backupServer "${restoreFile}" || fail
     if (( ! vaultUrlGiven )) && [[ -n ${backupServer} && ${backupServer} != "${vaultUrl}" ]]; then
         declare -g vaultUrl="${backupServer}"
         show "Restoring to" blue "${vaultUrl}" glue ", the Bitwarden server the backup was made from (use -u for another)."
     fi
-    saveIncludedFiles
+    saveIncludedFiles "${workDir}"
+
+    openVault "${vaultUrl}"
+    assertVaultEmpty "${vaultUrl}"
+    local items folders attachments
+    restoreVault "${workDir}" "${restoreFile##*/}" items folders attachments
+    logoutFromVault show
+
+    echo
+    show bold green "Restore completed."
+    echo
+    echo "A note named '${ restoreNoteName; }' was added to your vault with details of this operation."
+    echo
+    local suffix; suffix="${ (( attachments > 0 )) && echo ' and attachments.' || echo '.'; }"
+    echo "You may need to logout/login to see all restored items${suffix}"
+    showSavedIncludedFiles
 }
 
-# Saves the files the backup includes (see --include), if any, next to it, in BACKUP-included: they are still
-# encrypted, so need no secure storage. Files already there are kept: files missing from it are added, and if any
-# file there differs from the backup's (e.g. from another backup), the backup's are saved to BACKUP-included-2 (or
-# -3, ...) instead, so that one directory always has them all. Sets includedFilesMessage to what to show about them
-# once the restore is done, since their notes may need the restored vault (see showSavedIncludedFiles).
+# Saves the files an old backup includes, if any, next to it, in BACKUP-included: they are still encrypted, so need no
+# secure storage. Files already there are kept: files missing from it are added, and if any file there differs from
+# the backup's (e.g. from another backup), the backup's are saved to BACKUP-included-2 (or -3, ...) instead, so that
+# one directory always has them all. Sets includedFilesMessage to what to show about them once the restore is done,
+# since their notes may need the restored vault (see showSavedIncludedFiles).
 
 saveIncludedFiles() {
     declare -g includedFilesMessage=''
     declare -g includedFilesDir=''
-    local includedDir="${secureWorkDir}/included"
+    local includedDir="$1/included"
     [[ -d ${includedDir} ]] || return 0
     local firstDir="${restoreFile%.valt}-included" destDir n=1
     destDir="${firstDir}"
-    while [[ -e ${destDir} ]] && _includedFilesDiffer "${includedDir}" "${destDir}"; do
+    while [[ -e ${destDir} ]] && includedFilesDiffer "${includedDir}" "${destDir}"; do
         (( n++ ))
         destDir="${firstDir}-${n}"
     done
@@ -509,7 +311,7 @@ saveIncludedFiles() {
 
 # Succeeds if dir is not a directory, or has a file that differs from the file of the same name in includedDir.
 
-_includedFilesDiffer() {
+includedFilesDiffer() {
     local includedDir="$1" dir="$2" file
     [[ -d ${dir} ]] || return 0
     for file in "${includedDir}"/*; do
@@ -530,315 +332,8 @@ showSavedIncludedFiles() {
     return 0
 }
 
-restoreVault() {
-
-    # There are two issues with restoring a vault that make this implementation far more complicated
-    # than expected/desirable:
-    #
-    #  1. Importing a vault REPLACES the item ids and creation/revision dates with NEW ones, therefore
-    #  2. Restoring attachments requires MAPPING the old ids (from the backup) to the NEW ones.
-    #
-    # A reasonable case can be made that issue #1 is a bug. If fixed, BOTH issues go away.
-    #
-    # Since we MUST restore attachments, we workaround these issues using this high level approach:
-    #
-    #    import the backup -> export the result -> edit each item with attachments -> upload attachments
-    #
-    # Only items with attachments need their ids mapped, so only those are marked and edited: each bw command takes
-    # a few seconds to start, so editing every item would take a very long time for a large vault.
-    #
-    # Restore Procedure
-    #
-    #  0. ensure target vault is EMPTY
-    #  1. unlock/unpack backup to temp dir
-    #  2. load vault.json into ${oldVault}
-    #  3. extract stats from ${oldVault}
-    #  4. create an attachmentItemIds array from the attachments directory names (the old item ids)
-    #  5. for each item in ${oldVault} with attachments, prefix its name with its index number, e.g. "<wardn-12> ".
-    #     Used to map item ids independent of export order.
-    #  6. import ${oldVault} to target.
-    #  7. export target vault to ${newVault}, and check that every item and folder was imported
-    #  8. for each oldId in ${attachmentItemIds}:
-    #       a. find its index in ${oldVault}, and the newItem in ${newVault} with that index prefix
-    #       b. update ${idMap} with ${oldId} -> ${newId} for attachment processing
-    #       c. edit item ${newId} to strip the index prefix from its name
-    #  9. restore attachments using ${idMap}
-    # 10. create note item in target with stats
-    #
-    # NOTE: Restoring the original creation/revision/deleted dates would require editing every item, and at present
-    # an edit with any of the original dates fails (https://github.com/bitwarden/clients/issues/13429).
-
-    local backupFile="${restoreFile}"
-    local backupFileName; backupFileName=${ basename ${backupFile}; }
-    local attachmentItemIds=()
-    declare -A idMap=()
-
-    assertVaultReady  # (STEP 0; the backup was extracted by openBackup, STEP 1)
-    cd "${secureWorkDir}" || fail
-
-    local spinnerId
-    startSpinner spinnerId "Preparing import" # don't start until here, since the above will likely prompt for a password
-
-    # Get vault and grab some stats from it (STEPS 2 & 3)
-
-    local oldVault; readFile "${vaultFileName}" oldVault
-    local itemsCount; itemsCount="${ echo "${oldVault}" | jq '.items // 0 | length'; }"
-    local foldersCount; foldersCount="${ echo "${oldVault}" | jq '.folders // 0 | length'; }"
-    local attachmentsCount=0
-    if [[ -d ${attachmentsDirName} ]]; then
-        attachmentsCount="${ find "${attachmentsDirName}" -type f | wc -l | gawk '{print $1}'; }"
-
-        # Extract the old ids of items with attachments (STEP 4)
-
-        mapfile -t attachmentItemIds < <(find "${attachmentsDirName}" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;)
-    fi
-
-    # Prefix the names of items with attachments with their index, so we can map them later (STEP 5)
-
-    prefixNamesWithIndex oldVault attachmentItemIds
-    debugJson oldVault 'prefixed'
-
-    # Import updated vault (STEP 6)
-
-    nextSpinner spinnerId "${doneCheck}" "Importing ${ countOf ${itemsCount} item; }"
-    echo "${oldVault}" > "${importVaultFileName}"
-    bw import bitwardenjson "./${importVaultFileName}" > /dev/null || fail
-
-    # Export vault (STEP 7), to check the import and to map the items with attachments
-
-    local newVault; newVault="${ bw export --format json --raw; }" || fail
-
-    stopSpinner spinnerId "${doneCheck}"
-
-    # Check that every item and folder in the backup was imported
-
-    local importedItems; importedItems="${ echo "${newVault}" | jq '.items // [] | length'; }"
-    local importedFolders; importedFolders="${ echo "${newVault}" | jq '.folders // [] | length'; }"
-    (( importedItems == itemsCount )) || warn "${importedItems} of the ${itemsCount} items in the backup were imported."
-    (( importedFolders == foldersCount )) || warn "${importedFolders} of the ${foldersCount} folders in the backup were imported."
-
-    # Edit each item with attachments in the new vault to fix its name, building idMap (STEP 8)
-
-    (( ${#attachmentItemIds[@]} )) && restoreAttachmentItems oldVault newVault attachmentItemIds idMap
-
-    # Process attachments if we have any (STEP 9)
-
-    (( attachmentsCount > 0 )) && uploadAttachments idMap ${attachmentsCount}
-
-    # Add a note, once everything else is restored (STEP 10)
-
-    startSpinner spinnerId "Adding restore note"
-    addNote "${backupFile}" ${itemsCount} ${foldersCount} ${attachmentsCount}
-    stopSpinner spinnerId "${doneCheck}"
-
-    logoutFromVault show
-
-    echo
-    show bold green "Restore completed."
-    echo
-    echo "A note named '${restoreNoteName}' was added to your vault with details of this operation."
-    echo
-    local suffix; suffix="${ (( attachmentsCount > 0 )) && echo ' and attachments.' || echo '.'; }"
-    echo "You may need to logout/login to see all restored items${suffix}"
-    showSavedIncludedFiles
-}
-
-nextSpinner() {
-    local idVarName=$1 replacement="$2" message="$3"
-    stopSpinner ${idVarName} "${replacement}"
-    startSpinner ${idVarName} "${message}"
-}
-
-# Shows "label: count of total" on the current line, replacing what was there, with the cursor hidden until
-# endProgress. Used instead of a spinner for long loops, since the spinner is drawn by another process and would
-# garble a line we also write to.
-
-showProgress() {
-    local label="$1" count=$2 total=$3
-    cursorHide; cursorToLineStart; eraseToEndOfLine
-    echo -n "${label}: ${count} of ${total}" >&${ttyFd}
-}
-
-# Replaces the progress line with the given text, ending the line, and shows the cursor again.
-
-endProgress() {
-    cursorToLineStart; eraseToEndOfLine
-    echo "$1" >&${ttyFd}
-    cursorShow
-}
-
-# Prints the count and noun, adding an 's' unless the count is 1, e.g. '1 item', '12 items'.
-
-countOf() {
-    local count=$1 noun="$2"
-    (( count == 1 )) && echo "${count} ${noun}" || echo "${count} ${noun}s"
-}
-
-# Encodes JSON on stdin for bw create/edit. The same as 'bw encode', which only base64 encodes its input, without
-# the few seconds it takes to start bw. GNU base64 wraps lines, so newlines are removed.
-
-bwEncode() {
-    base64 | tr -d '\n'
-}
-
-prefixNamesWithIndex() {   # STEP 5
-    local -n vaultRef=$1
-    local -n idsRef=$2
-    (( ${#idsRef[@]} )) || return 0
-    local ids; ids="${ printf '%s\n' "${idsRef[@]}" | jq -R . | jq -sc .; }" || fail
-    vaultRef="${ echo "${vaultRef}" | jq --argjson ids "${ids}" \
-        '.items |= [range(length) as $i | .[$i] | if (.id | IN($ids[])) then .name = "<wardn-\($i)> " + .name else . end]'; }" || fail
-}
-
-restoreAttachmentItems() { # STEP 8
-    local -n oldVaultRef=$1
-    local -n newVaultRef=$2
-    local -n idsRef=$3
-    local -n idMapRef=$4
-    local total=${#idsRef[@]} count=0
-    local oldId index newItem newId indexedName name restoredItem editedItem
-
-    for oldId in "${idsRef[@]}"; do
-        (( count++ ))
-        showProgress "Preparing items for attachments" ${count} ${total}
-
-        # Find the old item's index, then the new item with that index prefix
-
-        index="${ echo "${oldVaultRef}" | jq -r --arg id "${oldId}" '.items | map(.id) | index($id) // empty'; }"
-        if [[ -z ${index} ]]; then
-            cursorToLineStart; eraseToEndOfLine
-            warn "Attachments in the backup for item ${oldId} are skipped: the item is not in the backup."
-            continue
-        fi
-        newItem="${ echo "${newVaultRef}" | jq -c --arg index "${index}" '.items[] | select(.name | startswith("<wardn-" + $index + "> "))'; }"
-        newId="${ echo "${newItem}" | jq -r '.id'; }"
-        [[ -n ${newId} ]] || fail "could not find the restored item for ${oldId}"
-
-        # Update the idMap for attachment processing
-
-        idMapRef["${oldId}"]="${newId}"
-
-        # Edit the item to strip the index prefix from its name
-
-        indexedName="${ echo "${newItem}" | jq -r '.name'; }"
-        name="${indexedName#\<wardn-${index}\> }"
-        debug ''; debugVars oldId index newId indexedName name
-
-        restoredItem="${ echo "${newItem}" | jq -c --arg name "${name}" '.name=$name'; }"
-        editedItem="${ echo "${restoredItem}" | bwEncode | bw edit item "${newId}"; }" || fail "could not update item ${newId}"
-        debugJson editedItem "editedItem-${index}"
-    done
-    endProgress "Prepared ${ countOf ${total} item; } for attachments${doneCheck}"
-}
-
-addNote() {  # STEP 10
-    local source="${1}"
-    local items=$2
-    local folders=$3
-    local attachments=$4
-    local format='Restored on %s\n\n%s, %s, %s from %s\n'
-    local note; note="${ printf "${format}" "${ date; }" "${ countOf ${items} item; }" "${ countOf ${folders} folder; }" \
-        "${ countOf ${attachments} attachment; }" "${source}"; }"
-
-    # TODO Add hostname, username, uname, IP, reverse dns... https://iplocation.io/ ip.info ???
-
-    debugJson note
-
-    local temp; temp=${ bw get template item; } || fail
-    local name="${restoreNoteName}"
-    local item; item=${ echo ${temp} | jq -r --arg nm "${name}" --arg nt "${note}" '.type=2 | .secureNote.type=0 | .name=$nm | .notes=$nt'; }
-    echo ${item} | bwEncode | bw create item > /dev/null || fail
-}
-
-uploadAttachments() { # STEP 9
-    local -n idMapRef=$1
-    local backupCount=$2 # all the attachments in the backup, including any for items that were not restored
-    local oldId attachmentFile uploaded=0
-    local -a attachmentFiles=()
-
-    # Collect the files with find rather than a glob, which would skip names starting with '.'
-
-    for oldId in "${!idMapRef[@]}"; do
-        while IFS= read -r -d '' attachmentFile; do
-            attachmentFiles+=("${oldId}" "${attachmentFile}")
-        done < <(find "${attachmentsDirName}/${oldId}" -mindepth 1 -maxdepth 1 -type f -print0)
-    done
-    local total=$(( ${#attachmentFiles[@]} / 2 ))
-
-    local i
-    for (( i = 0; i < ${#attachmentFiles[@]}; i += 2 )); do
-        oldId="${attachmentFiles[${i}]}"
-        attachmentFile="${attachmentFiles[$(( i + 1 ))]}"
-        debugVars oldId attachmentFile
-        showProgress "Uploading attachments" $(( uploaded + 1 )) ${total}
-        bw create attachment --file "${attachmentFile}" --itemid "${idMapRef[${oldId}]}" > /dev/null || fail
-        (( uploaded++ ))
-    done
-
-    # Check that every attachment in the backup was uploaded
-
-    if (( uploaded < backupCount )); then
-        cursorToLineStart; eraseToEndOfLine
-        warn "Only ${uploaded} of the ${backupCount} attachments in the backup were uploaded."
-    fi
-    if (( uploaded )); then
-        endProgress "Uploaded ${ countOf ${uploaded} attachment; }${doneCheck}"
-    fi
-}
-
-assertVaultReady() {
-    local spinnerId
-    startSpinner spinnerId "Checking vault"
-
-    local vault; vault=${ bw export --raw --format json; }
-
-    local orgVault; orgVault=${ echo "${vault}" | jq '.collections != null' | grep true; }
-    [[ -n ${orgVault} ]] && fail "Cannot restore to an Organization vault (yet)."
-
-    local itemsCount; itemsCount=${ echo "${vault}" | jq '.items // 0 | length'; }
-    (( itemsCount == 0 )) || failVaultNotEmpty
-
-    local foldersCount; foldersCount=${ echo "${vault}" | jq '.folders // 0 | length'; }
-    (( foldersCount == 0 )) || failVaultNotEmpty
-    stopSpinner spinnerId "${doneCheck}"
-}
-
-failVaultNotEmpty() {
-    stopSpinner spinnerId ": ${ show red "vault must be empty before restoring to it." ;}"
-    echo
-    show "If you are" bold italic "not sure" "that you have a current backup, make another one or restore"
-    echo "to a new account (with a Premium subscription if you have attachments)."
-    echo
-    echo "If you choose to empty the target vault:"
-    echo
-    show "  1. In a browser, login at" blue "${vaultUrl}" "."
-    show "  2. In the left pane, under" bold "Settings" ", click" bold "My Account" "."
-    show "  3. In the" red "Danger zone" "section, click" red "Purge vault" "."
-    show "  4. In the popup, enter you master password and click" red "Purge vault" "."
-    echo
-    bye
-}
-
-logoutFromVault() {
-    local arg=$1
-    if [[ ${arg} == force ]]; then
-        bw logout > /dev/null 2>&1
-        unset BW_SESSION
-    elif [[ ${BW_SESSION} && ! ${WARDN_USE_PARENT_SESSION} ]]; then
-        local spinnerId
-        if [[ ${arg} == show ]]; then
-            startSpinner spinnerId "Logging out" # bw takes a few seconds to start
-        fi
-        bw logout > /dev/null 2>&1
-        unset BW_SESSION
-        if [[ ${arg} == show ]]; then
-            stopSpinner spinnerId "${doneCheck}"
-        fi
-    fi
-}
-
 cleanup() {
-    logoutFromVault # the secure work dir is removed by rayvn on exit
+    logoutFromVault # the secure work dirs are removed by rayvn on exit
     showSavedIncludedFiles # if a restore stopped before showing them
 }
 
@@ -868,6 +363,7 @@ updateCLI () { # TODO: harden and expose command!
 
 # Boot rayvn with initial required libraries
 
-source rayvn.up 'rayvn/spinner' 'rayvn/terminal' 'rayvn/dependencies' 'valt/keys' 'wardn/backup' || exit
+source rayvn.up 'rayvn/spinner' 'rayvn/terminal' 'rayvn/dependencies' 'valt/keys' 'valt/source' 'wardn/backup' \
+    'wardn/vault' 'wardn/source-bitwarden' || exit
 
 main "${@}"
