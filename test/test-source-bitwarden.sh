@@ -10,6 +10,7 @@ main() {
     testValtBackupAndRestore
     testRestoreNeedsEmptyVault
     testLookupFindsFolder
+    testRestoredItemFolderText
     testServerFromBackup
     testWardnBackupAndRestore
     testWardnRestoresOldBackup
@@ -158,18 +159,21 @@ testValtBackupAndRestore() {
     local output; output="${ runIn "${home}" "${vault}" valt backup wardn/bitwarden -i "${keyFile}" -o "${dir}" 2>&1; }" ||
         fail "${output}"
     output="${ stripAnsi "${output}"; }"
-    assertContains "Will export the vault from https://vault.bitwarden.com, with its attachments." "${output}"
+    assertContains "The vault at https://vault.bitwarden.com will be backed up, with its attachments." "${output}"
     assertContains "Bitwarden vault: 2 items, 2 attachments" "${output}"
     assertInFile 'config server https://vault.bitwarden.com' "${vault}/log"
     assertEqual 'logout' "${ tail -n 1 "${vault}/log"; }" "closing must log out, after the export"
+    assertEqual 1 "${ grep -c '^list items$' "${vault}/log"; }" "the items listed for Size are used again to export"
     local backup; backup="${ theBackup "${dir}"; }"
 
     local target; newFakeVault target empty
     mkdir "${dir}/out" || fail
     output="${ runIn "${home}" "${target}" valt restore "${backup}" -i "${keyFile}" -o "${dir}/out" 2>&1; }" || fail "${output}"
     output="${ stripAnsi "${output}"; }"
-    assertContains "The vault at https://vault.bitwarden.com is empty: will restore into it." "${output}"
+    assertContains "The vault at https://vault.bitwarden.com is empty, so the backup will be restored into it." "${output}"
     assertContains "Bitwarden vault: 2 items, 1 folder, 2 attachments" "${output}"
+    assertContains $' ✔\n\n  • Prepared 1 item for attachments\n  • Uploaded 2 attachments\n' "${output}" \
+        "the steps as bullets, without their check marks"
     assertContains "A note named '🔥 Restored Vault' was added" "${output}"
     assertRestored "${target}"
     assertEqual 'logout' "${ tail -n 1 "${target}/log"; }" "closing must log out, after the restore"
@@ -205,6 +209,18 @@ testLookupFindsFolder() {
     output="${ runIn "${home}" "${target}" valt restore "${ theBackup "${dir}"; }" -i "${keyFile}" -o "${dir}/out" 2>&1; }" ||
         fail "${output}"
     assertContains "'2FAS export password': in the restored vault, in the folder Recovery" "${ stripAnsi "${output}"; }"
+}
+
+# Where a restored item is, as a lookup says it: an item in no folder is just in the restored vault
+
+testRestoredItemFolderText() {
+    declare -gA _vaultItemFolders=(['loose']='' ['filed']='Recovery' ['both']=$'Recovery\n' ['two']=$'Recovery\nOld')
+    assertEqual 'in the restored vault' "${ restoredVaultItemFolder loose; }"
+    assertEqual 'in the restored vault, in the folder Recovery' "${ restoredVaultItemFolder filed; }"
+    assertEqual 'in the restored vault, in the folder Recovery, and not in a folder' "${ restoredVaultItemFolder both; }"
+    assertEqual 'in the restored vault, in the folders Recovery, Old' "${ restoredVaultItemFolder two; }"
+    restoredVaultItemFolder missing > /dev/null && fail "an item not in the vault must not be found"
+    declare -gA _vaultItemFolders=()
 }
 
 # A backup records its server, which a restore uses unless WARDN_SERVER_URL says otherwise

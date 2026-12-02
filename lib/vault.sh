@@ -146,10 +146,12 @@ logoutFromVault() {
 }
 
 # ◇ Outputs the megabytes of secure temp storage an export of the unlocked vault needs (see exportVault): about the size
-#   of its items, and their attachments, with room to spare.
+#   of its items, and their attachments, with room to spare. Keeps the list of items for the next exportVault, since
+#   each bw command takes a few seconds to start.
 
 vaultExportSizeMb() {
     local items; items="${ bw list items; }" || fail "could not list the vault's items"
+    _vaultListedItems="${items}" # in this shell: ${ } does not fork
     local attachmentBytes; attachmentBytes="${ jq '[.[] | .attachments[]? | .size | tonumber] | add // 0' <<< "${items}"; }"
     echo $(( ( ${#items} * 2 + attachmentBytes ) / 1048576 * 2 + 16 ))
 }
@@ -158,26 +160,33 @@ vaultExportSizeMb() {
 #   secure temp storage), and each attachment as attachments/ITEM_ID/FILE_NAME, the layout restoreVault needs. Not
 #   bw's zip export: bw 2026.10.1 (at least) names attachment folders after items rather than their ids, and changes
 #   the file names. Attachments of items in organizations are not exported. Warns if some could not be downloaded.
+#   Uses the items vaultExportSizeMb listed, if it was called since the last export, rather than listing them again.
 #
 # · USAGE
 #
-#   exportVault [-q] dir itemsCountRef attachmentsCountRef
+#   exportVault [-p FUNCTION] dir itemsCountRef attachmentsCountRef
 #
-#   -q                            Quiet: no spinner, e.g. when the caller shows one (as valt does for a source's
-#                                 Collect, holding back the output).
+#   -p FUNCTION                   Instead of a spinner, call FUNCTION with each step, and how far it has got, e.g.
+#                                 "downloading attachments 3 of 12" (as the bitwarden source passes sourceProgress,
+#                                 since valt shows the spinner for its Collect, holding back the output).
 #   dir (dir)                     The directory.
 #   itemsCountRef (intRef)        Set to the number of items exported.
 #   attachmentsCountRef (intRef)  Set to the number of attachments exported.
 
 exportVault() {
-    local _vaultQuiet=0 # seen by the helpers below that show progress
-    [[ $1 == -q ]] && { _vaultQuiet=1; shift; }
+    local _vaultProgress='' # seen by the helpers below that show progress
+    [[ $1 == -p ]] && { _vaultProgress="$2"; shift 2; }
     local dir="$1"
     local -n _evItemsRef=$2
     local -n _evAttachmentsRef=$3
     local _evItems _evSpinnerId _evExpected _evCount=0 # prefixed: plain names could shadow the caller's vars
-    _evItems="${ bw list items; }" || fail "could not list the vault's items"
-    _vaultSpinner _evSpinnerId "Backing up vault"
+    if [[ -n ${_vaultListedItems} ]]; then # from vaultExportSizeMb, just before: bw export reads the vault itself
+        _evItems="${_vaultListedItems}"
+        _vaultListedItems=''
+    else
+        _evItems="${ bw list items; }" || fail "could not list the vault's items"
+    fi
+    _vaultSpinner _evSpinnerId "Exporting vault"
     bw export --raw --format json > "${dir}/${_vaultFileName}" || fail "could not export the vault"
     mkdir -p "${dir}/${_vaultAttachmentsDirName}" || fail
     downloadVaultAttachments _evItems "${dir}/${_vaultAttachmentsDirName}" _evCount
@@ -192,7 +201,7 @@ exportVault() {
 #   expects, with the original file names. Only items that 'bw export' includes are downloaded: those not in an
 #   organization or in the trash. An attachment that cannot be downloaded is skipped and not counted, so that a count
 #   lower than expected can be warned about. A second attachment with the same name in an item gets a _2 (_3, ...)
-#   suffix before its extension. The vault must be unlocked.
+#   suffix before its extension. The vault must be unlocked. Given exportVault's -p, shows how many it has downloaded.
 #
 # · ARGS
 #
@@ -204,12 +213,18 @@ downloadVaultAttachments() {
     local -n itemsStrRef=$1
     local dir="$2"
     local -n countRef=$3
-    local itemId attachmentId fileName itemDir file
+    local itemId attachmentId fileName itemDir file ids n=0
     countRef=0
 
     # Ids are safe to read as tab separated values, but file names could hold tabs or newlines, so get each separately
 
-    while IFS=$'\t' read -r itemId attachmentId; do
+    local -a idPairs=()
+    mapfile -t idPairs < <(echo "${itemsStrRef}" | jq -r \
+        '.[] | select(.organizationId == null and .deletedDate == null) | .id as $id | .attachments[]? | [$id, .id] | @tsv')
+    for ids in "${idPairs[@]}"; do
+        IFS=$'\t' read -r itemId attachmentId <<< "${ids}"
+        (( n++ ))
+        [[ -n ${_vaultProgress} ]] && _vaultShowProgress "Downloading attachments" ${n} ${#idPairs[@]} # else a spinner
         fileName="${ echo "${itemsStrRef}" | jq -r --arg item "${itemId}" --arg attachment "${attachmentId}" \
             '.[] | select(.id == $item) | .attachments[] | select(.id == $attachment) | .fileName'; }"
         itemDir="${dir}/${itemId}"
@@ -221,8 +236,7 @@ downloadVaultAttachments() {
             debug "could not download attachment ${attachmentId} of item ${itemId}"
             rm -f "${file}"
         fi
-    done < <(echo "${itemsStrRef}" | jq -r \
-        '.[] | select(.organizationId == null and .deletedDate == null) | .id as $id | .attachments[]? | [$id, .id] | @tsv')
+    done
 }
 
 # ◇ Fail unless the unlocked vault is empty (no items or folders) and not an organization's, saying how to empty it.
@@ -269,10 +283,12 @@ assertVaultEmpty() {
 #
 # · USAGE
 #
-#   restoreVault [-q] dir source itemsRef foldersRef attachmentsRef
+#   restoreVault [-p FUNCTION] dir source itemsRef foldersRef attachmentsRef
 #
-#   -q                       Quiet: no spinners or progress lines, only a line for each step done, e.g. when the
-#                            caller shows a spinner (as valt does for a source's Restore, holding back the output).
+#   -p FUNCTION              Instead of spinners and progress lines, call FUNCTION with each step, and how far it
+#                            has got, e.g. "uploading attachments 3 of 12", and output a plain line for each step
+#                            done (as the bitwarden source passes sourceProgress, since valt shows the spinner for
+#                            its Restore, holding back the output).
 #   dir (dir)                The exported vault: vault.json and attachments/. Its import file is written here too.
 #   source (string)          Where it came from, for the note, e.g. the backup's file name.
 #   itemsRef (intRef)        Set to the number of items restored.
@@ -280,8 +296,8 @@ assertVaultEmpty() {
 #   attachmentsRef (intRef)  Set to the number of attachments uploaded.
 
 restoreVault() {
-    local _vaultQuiet=0 # seen by the helpers below that show progress
-    [[ $1 == -q ]] && { _vaultQuiet=1; shift; }
+    local _vaultProgress='' # seen by the helpers below that show progress
+    [[ $1 == -p ]] && { _vaultProgress="$2"; shift 2; }
     local dir="$1" source="$2"
     local -n _rvItemsRef=$3
     local -n _rvFoldersRef=$4
@@ -302,7 +318,7 @@ restoreVault() {
 
     _vaultPrefixNamesWithIndex _rvOldVault _rvAttachmentItemIds
 
-    _vaultNextSpinner _rvSpinnerId "${_vaultDoneCheck}" "Importing ${ _vaultCountOf "${_rvItems}" item; }"
+    _vaultNextSpinner _rvSpinnerId "${_vaultDoneCheck}" "Importing ${ plural "${_rvItems}" item; }"
     echo "${_rvOldVault}" > "${dir}/${_vaultImportFileName}" || fail
     bw import bitwardenjson "${dir}/${_vaultImportFileName}" > /dev/null || fail "could not import the vault"
     _rvNewVault="${ bw export --format json --raw; }" || fail "could not export the imported vault"
@@ -329,8 +345,9 @@ restoreVault() {
     _rvAttachmentsRef=${uploaded}
 }
 
-# ◇ Outputs where an item named NAME is in the vault last restored (see restoreVault): 'in the folder FOLDER', or 'not
-#   in a folder'. Returns 1 if it has no item of that name. Shows no secret: only names.
+# ◇ Outputs where an item named NAME is in the vault last restored (see restoreVault): 'in the restored vault', and the
+#   folder it is in, if any, e.g. 'in the restored vault, in the folder Recovery'. Returns 1 if it has no item of that
+#   name. Shows no secret: only names.
 #
 # · ARGS
 #
@@ -341,20 +358,21 @@ restoredVaultItemFolder() {
     local folders="${_vaultItemFolders[$1]}" # newline separated: items can share a name
     local -a list=()
     mapfile -t list <<< "${folders}"
-    local folder text='' noFolder=0
+    local folder text='' noFolder=0 folderCount=0
     for folder in "${list[@]}"; do
         if [[ -z ${folder} ]]; then
             noFolder=1
         else
             text+="${text:+, }${folder}"
+            (( folderCount++ ))
         fi
     done
     if [[ -n ${text} ]]; then
-        (( ${#list[@]} > 1 )) && text="in the folders ${text}" || text="in the folder ${text}"
+        text="in the ${ plural -n ${folderCount} folder; } ${text}"
         (( noFolder )) && text+=", and not in a folder"
         echo "in the restored vault, ${text}"
     else
-        echo "in the restored vault, not in a folder"
+        echo "in the restored vault"
     fi
 }
 
@@ -376,8 +394,9 @@ _init_wardn_vault() {
     declare -gi _vaultUsingParentSession=0
     declare -gi _vaultLoggedIn=0
     declare -gi _vaultCliChecked=0
-    declare -gi _vaultQuiet=0 # exportVault and restoreVault -q set a local of this name, which their helpers see
+    declare -g _vaultProgress='' # exportVault and restoreVault -p set a local of this name, which their helpers see
     declare -gA _vaultItemFolders=() # item name → its folder's name, in the vault last restored
+    declare -g _vaultListedItems=''  # the items vaultExportSizeMb listed, for exportVault to use once
 }
 
 _vaultStatus() {
@@ -445,40 +464,37 @@ _vaultNextSpinner() {
     _vaultSpinner "${idVarName}" "${message}"
 }
 
-# Start and stop a spinner (see startSpinner and stopSpinner), unless quiet (_vaultQuiet, a local of exportVault or
-# restoreVault). Args: idVarName message, and idVarName replacement
+# Start and stop a spinner (see startSpinner and stopSpinner); or, given a progress function (_vaultProgress, from
+# exportVault or restoreVault -p), call it with the message instead. Args: idVarName message, and idVarName replacement
 
 _vaultSpinner() {
-    (( _vaultQuiet )) || startSpinner "$@"
+    if [[ -n ${_vaultProgress} ]]; then
+        "${_vaultProgress}" "${2,}" # after its caller's label, e.g. "Restoring Bitwarden vault: importing 3 items"
+    else
+        startSpinner "$@"
+    fi
 }
 
 _vaultSpinnerDone() {
-    (( _vaultQuiet )) || stopSpinner "$@"
+    [[ -n ${_vaultProgress} ]] || stopSpinner "$@"
 }
 
 # Shows "label: count of total" on the current line, replacing what was there, with the cursor hidden until
 # _vaultEndProgress. Used instead of a spinner for long loops, since the spinner is drawn by another process and would
-# garble a line we also write to.
+# garble a line we also write to. Given a progress function (see _vaultSpinner), calls it with that instead.
 
 _vaultShowProgress() {
-    (( _vaultQuiet )) && return 0
     local label="$1" count=$2 total=$3
+    [[ -n ${_vaultProgress} ]] && { "${_vaultProgress}" "${label,} ${count} of ${total}"; return 0; }
     cursorHide; cursorToLineStart; eraseToEndOfLine
     echo -n "${label}: ${count} of ${total}" >&${ttyFd}
 }
 
 _vaultEndProgress() {
-    (( _vaultQuiet )) && { echo "$1"; return 0; }
+    [[ -n ${_vaultProgress} ]] && { echo "${1%"${_vaultDoneCheck}"}"; return 0; } # the caller shows the check mark
     cursorToLineStart; eraseToEndOfLine
     echo "$1" >&${ttyFd}
     cursorShow
-}
-
-# Prints the count and noun, adding an 's' unless the count is 1, e.g. '1 item', '12 items'.
-
-_vaultCountOf() {
-    local count=$1 noun="$2"
-    (( count == 1 )) && echo "${count} ${noun}" || echo "${count} ${noun}s"
 }
 
 # Encodes JSON on stdin for bw create/edit. The same as 'bw encode', which only base64 encodes its input, without
@@ -510,7 +526,7 @@ _vaultRestoreAttachmentItems() {
         _vaultShowProgress "Preparing items for attachments" ${_vrCount} ${_vrTotal}
         _vrIndex="${ jq -r --arg id "${_vrOldId}" '.items | map(.id) | index($id) // empty' <<< "${_vrOldVaultRef}"; }"
         if [[ -z ${_vrIndex} ]]; then
-            (( _vaultQuiet )) || { cursorToLineStart; eraseToEndOfLine; }
+            [[ -n ${_vaultProgress} ]] || { cursorToLineStart; eraseToEndOfLine; }
             warn "Attachments in the backup for item ${_vrOldId} are skipped: the item is not in the backup."
             continue
         fi
@@ -525,7 +541,7 @@ _vaultRestoreAttachmentItems() {
         jq -c --arg name "${_vrName}" '.name=$name' <<< "${_vrNewItem}" | _vaultEncode | bw edit item "${_vrNewId}" > /dev/null ||
             fail "could not update item ${_vrNewId}"
     done
-    _vaultEndProgress "Prepared ${ _vaultCountOf ${_vrTotal} item; } for attachments${_vaultDoneCheck}"
+    _vaultEndProgress "Prepared ${ plural ${_vrTotal} item; } for attachments${_vaultDoneCheck}"
 }
 
 # Uploads each attachment to its new item. Args: attachmentsDir idMapRef backupCount uploadedRef
@@ -556,10 +572,10 @@ _vaultUploadAttachments() {
         (( _vuUploadedRef++ ))
     done
     if (( _vuUploadedRef < _vuBackupCount )); then
-        (( _vaultQuiet )) || { cursorToLineStart; eraseToEndOfLine; }
+        [[ -n ${_vaultProgress} ]] || { cursorToLineStart; eraseToEndOfLine; }
         warn "Only ${_vuUploadedRef} of the ${_vuBackupCount} attachments in the backup were uploaded."
     fi
-    (( _vuUploadedRef )) && _vaultEndProgress "Uploaded ${ _vaultCountOf ${_vuUploadedRef} attachment; }${_vaultDoneCheck}"
+    (( _vuUploadedRef )) && _vaultEndProgress "Uploaded ${ plural ${_vuUploadedRef} attachment; }${_vaultDoneCheck}"
     return 0
 }
 
@@ -568,8 +584,8 @@ _vaultUploadAttachments() {
 _vaultAddNote() {
     local source="$1" items=$2 folders=$3 attachments=$4
     local note
-    printf -v note 'Restored on %s\n\n%s, %s, %s from %s\n' "${ date; }" "${ _vaultCountOf "${items}" item; }" \
-        "${ _vaultCountOf "${folders}" folder; }" "${ _vaultCountOf "${attachments}" attachment; }" "${source}"
+    printf -v note 'Restored on %s\n\n%s, %s, %s from %s\n' "${ date; }" "${ plural "${items}" item; }" \
+        "${ plural "${folders}" folder; }" "${ plural "${attachments}" attachment; }" "${source}"
     local template; template=${ bw get template item; } || fail
     jq -c --arg name "${_vaultRestoreNoteName}" --arg note "${note}" \
         '.type=2 | .secureNote.type=0 | .name=$name | .notes=$note' <<< "${template}" | _vaultEncode |

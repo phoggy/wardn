@@ -39,9 +39,9 @@ sourceBitwardenOpen() {
     openVault "${server}"
     if [[ ${mode} == restore ]]; then
         assertVaultEmpty "${server}"
-        show "The vault at" blue "${server}" "is empty: will restore into it."
+        show "The vault at" blue "${server}" "is empty, so the backup will be restored into it."
     else
-        show "Will export the vault from" blue "${server}" glue ", with its attachments."
+        show "The vault at" blue "${server}" "will be backed up, with its attachments."
     fi
     return 0
 }
@@ -52,7 +52,8 @@ sourceBitwardenSize() {
     vaultExportSizeMb
 }
 
-# ◇ The bitwarden source's Collect hook: exports the vault and its attachments, and records how many and the server.
+# ◇ The bitwarden source's Collect hook: exports the vault and its attachments, showing each step and how far it has
+#   got (see sourceProgress), and records how many and the server.
 #
 # · ARGS
 #
@@ -60,14 +61,15 @@ sourceBitwardenSize() {
 
 sourceBitwardenCollect() {
     local dir="$1" items attachments
-    exportVault -q "${dir}" items attachments # valt shows the spinner
+    exportVault -p sourceProgress "${dir}" items attachments # valt shows the spinner
     sourceEntry -n items "${items}"
     sourceEntry -n attachments "${attachments}"
     sourceEntry server "${ _bitwardenServer backup; }"
-    sourceSummary "${ _bitwardenCount "${items}" item; }, ${ _bitwardenCount "${attachments}" attachment; }"
+    sourceSummary "${ plural "${items}" item; }, ${ plural "${attachments}" attachment; }"
 }
 
-# ◇ The bitwarden source's Restore hook: imports the vault's items and folders, and uploads its attachments.
+# ◇ The bitwarden source's Restore hook: imports the vault's items and folders, and uploads its attachments, showing
+#   each step and how far it has got (see sourceProgress).
 #
 # · ARGS
 #
@@ -75,9 +77,9 @@ sourceBitwardenCollect() {
 
 sourceBitwardenRestore() {
     local part="$1" items folders attachments
-    restoreVault -q "${part}" "${ sourceBackupName; }" items folders attachments # valt shows the spinner
-    local summary; summary="${ _bitwardenCount "${items}" item; }, ${ _bitwardenCount "${folders}" folder; }"
-    summary+=", ${ _bitwardenCount "${attachments}" attachment; }, to ${ _bitwardenServer restore; }"
+    restoreVault -p sourceProgress "${part}" "${ sourceBackupName; }" items folders attachments # valt shows the spinner
+    local summary; summary="${ plural "${items}" item; }, ${ plural "${folders}" folder; }"
+    summary+=", ${ plural "${attachments}" attachment; }, to ${ _bitwardenServer restore; }"
     sourceSummary "${summary}"
 }
 
@@ -89,7 +91,7 @@ sourceBitwardenRestore() {
 
 sourceBitwardenNote() {
     echo "A note named '${ restoreNoteName; }' was added to the vault, with details of the restore."
-    echo "You may need to log out and in again to see all the restored items and attachments."
+    show "You" italic "may" "need to log out and in again to see all the restored items and attachments."
 }
 
 # ◇ The bitwarden source's Lookup hook: for a vault-item, where the item of that name is in the restored vault.
@@ -119,12 +121,6 @@ PRIVATE_CODE="--+-+-----+-++(-++(---++++(---+( ⚠️ BEGIN 'wardn/source-bitwar
 _init_wardn_source-bitwarden() {
     require 'valt/source' 'wardn/vault'
     declare -gr _bitwardenDefaultServer='https://vault.bitwarden.com'
-}
-
-# Outputs the count and noun, adding an 's' unless the count is 1, e.g. '1 item', '12 items'. Args: count noun
-
-_bitwardenCount() {
-    (( $1 == 1 )) && echo "$1 $2" || echo "$1 $2s"
 }
 
 # Outputs the server: WARDN_SERVER_URL, else on restore the one the backup was made from, else the default. Args: mode
