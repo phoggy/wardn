@@ -12,10 +12,10 @@ usage() {
     show "      " "                [-u URL] [-p PREFIX] [-l] [-y]"
     show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY] [-u URL]"
     echo
-    echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are never stored."
-    echo "Using an API key simplifies login, requiring only master password input rather than full credentials. This is"
-    echo "enabled by setting the BW_CLIENTID, BW_CLIENTSECRET and BW_CLIENTEMAIL environment variables, for details see"
-    show url "https://bitwarden.com/help/personal-api-key/" glue "."
+    echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are never stored. Using"
+    echo "an API key simplifies login, requiring only master password input rather than full credentials. This is enabled by"
+    show "setting the BW_CLIENTID, BW_CLIENTSECRET environment variables (see" url "https://bitwarden.com/help/personal-api-key/"
+    echo "for details). When set, the WARDN_CLIENT_EMAIL environment variable is also required."
     echo
     show "A backup is a valt backup (see" url "${valtProjectUrl}" glue "): one secure archive, encrypted with" cyan "age" "and signed with"
     show "your valt key, so that tampering is detected on restore. It holds the vault (valt's" bold "wardn/bitwarden" "source), and the"
@@ -66,7 +66,7 @@ init() {
     declare -gAr envVars=(
         ['BW_CLIENTID']="Bitwarden API key."
         ['BW_CLIENTSECRET']="Bitwarden API key secret."
-        ['BW_CLIENTEMAIL']="The email address of the account BW_CLIENTID is for (required with it)."
+        ['WARDN_CLIENT_EMAIL']="The email address of the account BW_CLIENTID is for (required with it)."
         ['WARDN_BACKUP_DIR']="Default backup destination directory."
         ['WARDN_BACKUP_PREFIX']="Default backup file name prefix."
         ['WARDN_SERVER_URL']="The Bitwarden server, as -u gives it (default: ${defaultServerUrl}; for a restore, the backup's)."
@@ -118,7 +118,7 @@ init() {
             -z | --zone) shift; timeZone="${1}"; timeStamp "${timeZone}" > /dev/null ;;
             -u | --url) shift; vaultUrl="${1}"; vaultUrlGiven=1 ;;
             -y | --yes) yes=1 ;;
-            -l | --login) unset BW_CLIENTID BW_CLIENTSECRET BW_CLIENTEMAIL BW_SESSION WARDN_DEV_BW_PWD ;;
+            -l | --login) unset BW_CLIENTID BW_CLIENTSECRET WARDN_CLIENT_EMAIL BW_SESSION WARDN_DEV_BW_PWD ;;
             --update) updateCLI; exit 0 ;;
             --debug*) setDebug "$@"; shift $? ;;
             -h | --help) usage ;;

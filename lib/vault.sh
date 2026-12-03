@@ -84,8 +84,9 @@ checkBitwardenCli() {
 
 # ◇ Log in to and unlock a Bitwarden vault, then sync it, unless a parent session is used (see useParentVaultSession).
 #   With BW_CLIENTID and BW_CLIENTSECRET set (an API key), only the master password is asked for; with
-#   WARDN_DEV_BW_PWD set (for development), nothing is. An API key also needs BW_CLIENTEMAIL, the email address of its
-#   account (which the key does not say), to show which vault is unlocked. Shows the server it unlocks the vault at.
+#   WARDN_DEV_BW_PWD set (for development), nothing is. An API key also needs WARDN_CLIENT_EMAIL, the email address of
+#   its account (which the key does not say), to show which vault is unlocked. Shows the server it unlocks the vault at.
+#   Remembers the account's email address, for vaultEmail (after a login with credentials, from bw status).
 #
 # · ARGS
 #
@@ -97,9 +98,9 @@ openVault() {
         local spinnerId vault='vault' _url
         _url="${ show url "${serverUrl}"; }"
         if [[ -n ${BW_CLIENTID:-} ]]; then
-            [[ -n ${BW_CLIENTEMAIL:-} ]] ||
-                fail "BW_CLIENTID is set, so BW_CLIENTEMAIL must be set to the email address for the account"
-            vault="${ show "vault" bold literal "${BW_CLIENTEMAIL}"; }"
+            [[ -n ${WARDN_CLIENT_EMAIL:-} ]] ||
+                fail "BW_CLIENTID is set, so WARDN_CLIENT_EMAIL must be set to the email address for the account"
+            vault="${ show "vault" bold literal "${WARDN_CLIENT_EMAIL}"; }"
         fi
         startSpinner spinnerId "Unlocking ${vault} at ${_url}"
         logoutFromVault force # just in case there is an active session
@@ -116,6 +117,11 @@ openVault() {
         fi
         [[ -n ${BW_SESSION} ]] || fail "unlock failed"
         echo # after the login's prompts
+        if [[ -n ${BW_CLIENTID:-} ]]; then
+            _vaultEmail="${WARDN_CLIENT_EMAIL}"
+        else
+            _vaultStatus > /dev/null # for the email entered at the login prompt
+        fi
     fi
     local spinnerId
     startSpinner spinnerId "Syncing vault"
@@ -382,10 +388,17 @@ restoreNoteName() {
     echo "${_vaultRestoreNoteName}"
 }
 
+# ◇ Outputs the email address of the account whose vault openVault (or useParentVaultSession) opened, or nothing if
+#   that is not known.
+
+vaultEmail() {
+    echo "${_vaultEmail}"
+}
+
 PRIVATE_CODE="--+-+-----+-++(-++(---++++(---+( ⚠️ BEGIN 'wardn/vault' PRIVATE ⚠️ )+---)++++---)++-)++-+------+-+--"
 
 _init_wardn_vault() {
-    require 'rayvn/spinner' 'rayvn/terminal'
+    require 'rayvn/spinner'
     declare -gr _vaultFileName='vault.json'
     declare -gr _vaultImportFileName='import-vault.json'
     declare -gr _vaultAttachmentsDirName='attachments'
@@ -397,10 +410,17 @@ _init_wardn_vault() {
     declare -g _vaultProgress='' # exportVault and restoreVault -p set a local of this name, which their helpers see
     declare -gA _vaultItemFolders=() # item name → its folder's name, in the vault last restored
     declare -g _vaultListedItems=''  # the items vaultExportSizeMb listed, for exportVault to use once
+    declare -g _vaultProgressSpinner='' # the spinner of _vaultShowProgress, while it runs
+    declare -g _vaultEmail='' # the email address of the opened vault's account, see vaultEmail
 }
 
+# Outputs the vault's status (e.g. unlocked), and remembers the email address of its account for vaultEmail. Called
+# with ${ }, which runs in this shell, so the email is kept.
+
 _vaultStatus() {
-    bw status | jq -r '.status'
+    local status; status="${ bw status; }" || return 1
+    _vaultEmail="${ jq -r '.userEmail // ""' <<< "${status}"; }"
+    jq -r '.status' <<< "${status}"
 }
 
 # Sets BW_SESSION from 'bw login' or 'bw unlock' (command), with WARDN_DEV_BW_PWD if set, else asking (up to 3 tries).
@@ -479,22 +499,40 @@ _vaultSpinnerDone() {
     [[ -n ${_vaultProgress} ]] || stopSpinner "$@"
 }
 
-# Shows "label: count of total" on the current line, replacing what was there, with the cursor hidden until
-# _vaultEndProgress. Used instead of a spinner for long loops, since the spinner is drawn by another process and would
-# garble a line we also write to. Given a progress function (see _vaultSpinner), calls it with that instead.
+# Shows "label: count of total" with a spinner, updating its label (see updateSpinner), until _vaultEndProgress. Given a
+# progress function (see _vaultSpinner), calls it with that instead.
 
 _vaultShowProgress() {
     local label="$1" count=$2 total=$3
     [[ -n ${_vaultProgress} ]] && { "${_vaultProgress}" "${label,} ${count} of ${total}"; return 0; }
-    cursorHide; cursorToLineStart; eraseToEndOfLine
-    echo -n "${label}: ${count} of ${total}" >&${ttyFd}
+    if [[ -n ${_vaultProgressSpinner} ]]; then
+        updateSpinner _vaultProgressSpinner "${label}: ${count} of ${total}"
+    else
+        startSpinner _vaultProgressSpinner "${label}: ${count} of ${total}"
+    fi
 }
 
+# Ends the progress line with text, e.g. "Uploaded 3 attachments. ✔". Given a progress function, outputs the text
+# without its check mark (the caller shows it) instead.
+
 _vaultEndProgress() {
-    [[ -n ${_vaultProgress} ]] && { echo "${1%"${_vaultDoneCheck}"}"; return 0; } # the caller shows the check mark
-    cursorToLineStart; eraseToEndOfLine
-    echo "$1" >&${ttyFd}
-    cursorShow
+    [[ -n ${_vaultProgress} ]] && { echo "${1%"${_vaultDoneCheck}"}"; return 0; }
+    if [[ -n ${_vaultProgressSpinner} ]]; then
+        updateSpinner _vaultProgressSpinner "${1%"${_vaultDoneCheck}"}"
+        stopSpinner _vaultProgressSpinner "${_vaultDoneCheck}" # from the space after the label
+        _vaultProgressSpinner=''
+    else
+        echo "$1"
+    fi
+}
+
+# Stops the progress spinner, if any, leaving its line as it is, e.g. to warn below it; the next _vaultShowProgress
+# starts another.
+
+_vaultPauseProgress() {
+    [[ -n ${_vaultProgressSpinner} ]] || return 0
+    stopSpinner _vaultProgressSpinner
+    _vaultProgressSpinner=''
 }
 
 # Encodes JSON on stdin for bw create/edit. The same as 'bw encode', which only base64 encodes its input, without
@@ -526,7 +564,7 @@ _vaultRestoreAttachmentItems() {
         _vaultShowProgress "Preparing items for attachments" ${_vrCount} ${_vrTotal}
         _vrIndex="${ jq -r --arg id "${_vrOldId}" '.items | map(.id) | index($id) // empty' <<< "${_vrOldVaultRef}"; }"
         if [[ -z ${_vrIndex} ]]; then
-            [[ -n ${_vaultProgress} ]] || { cursorToLineStart; eraseToEndOfLine; }
+            _vaultPauseProgress
             warn "Attachments in the backup for item ${_vrOldId} are skipped: the item is not in the backup."
             continue
         fi
@@ -572,7 +610,7 @@ _vaultUploadAttachments() {
         (( _vuUploadedRef++ ))
     done
     if (( _vuUploadedRef < _vuBackupCount )); then
-        [[ -n ${_vaultProgress} ]] || { cursorToLineStart; eraseToEndOfLine; }
+        _vaultPauseProgress
         warn "Only ${_vuUploadedRef} of the ${_vuBackupCount} attachments in the backup were uploaded."
     fi
     (( _vuUploadedRef )) && _vaultEndProgress "Uploaded ${ plural ${_vuUploadedRef} attachment; }${_vaultDoneCheck}"

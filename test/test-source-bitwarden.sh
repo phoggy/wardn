@@ -16,6 +16,7 @@ main() {
     testWardnRestoresOldBackup
     testWardnRejectsInclude
     testApiKeyNeedsEmail
+    testOpenNamesAccount
     testLookupFindsItemWithAttachments
     testWardnRestoresTwice
 
@@ -30,7 +31,7 @@ init() {
         shift
     done
 
-    unset VALT_BACKUP_SOURCES WARDN_SERVER_URL BW_CLIENTID BW_CLIENTSECRET BW_CLIENTEMAIL BW_SESSION WARDN_USE_PARENT_SESSION \
+    unset VALT_BACKUP_SOURCES WARDN_SERVER_URL BW_CLIENTID BW_CLIENTSECRET WARDN_CLIENT_EMAIL BW_SESSION WARDN_USE_PARENT_SESSION \
           WARDN_INCLUDE_PATH WARDN_INCLUDE_MAX_AGE_DAYS WARDN_BACKUP_DIR WARDN_BACKUP_PREFIX # yours must not be used
     declare -gx rayvnTest_ValtKeyPassphrase='wardn-test-passphrase-12345'
     declare -gx WARDN_DEV_BW_PWD='not-a-real-password' # the stand-in bw accepts anything
@@ -60,7 +61,7 @@ update() { local t; t="$(jq "$@" "${s}")" && printf '%s\n' "${t}" > "${s}"; }
 option() { local want="$1"; shift; while (( $# )); do [[ $1 == "${want}" ]] && { echo "$2"; return; }; shift; done; }
 case "$1 ${2:-}" in
     "--version "*) echo 2026.1.0 ;;
-    "status "*) echo '{"status": "unlocked"}' ;;
+    "status "*) echo "{\"status\": \"unlocked\"${FAKE_BW_EMAIL:+, \"userEmail\": \"${FAKE_BW_EMAIL}\"}}" ;;
     "config server") echo "$3" > "${d}/server" ;;
     "login "* | "unlock "*) echo 'fake-session' ;;
     "logout "* | "sync "*) : ;;
@@ -293,17 +294,37 @@ testWardnRestoresOldBackup() {
     assertFile "${backup%.valt}-included/tokens.age"
 }
 
-# An API key (BW_CLIENTID) needs BW_CLIENTEMAIL too, checked before logging in
+# An API key (BW_CLIENTID) needs WARDN_CLIENT_EMAIL too, checked before logging in
 
 testApiKeyNeedsEmail() {
     local home; newHome home
     local vault; newFakeVault vault
     local output
     output="${ runIn "${home}" "${vault}" env BW_CLIENTID=user.fake BW_CLIENTSECRET=fake \
-        valt backup wardn/bitwarden -i "${keyFile}" -o "${ makeTempDir; }" 2>&1; }" && fail "it must fail without BW_CLIENTEMAIL"
-    assertContains "BW_CLIENTID is set, so BW_CLIENTEMAIL must be set to the email address for the account" \
+        valt backup wardn/bitwarden -i "${keyFile}" -o "${ makeTempDir; }" 2>&1; }" && fail "it must fail without WARDN_CLIENT_EMAIL"
+    assertContains "BW_CLIENTID is set, so WARDN_CLIENT_EMAIL must be set to the email address for the account" \
         "${ stripAnsi "${output}"; }"
     assertNotInFile 'login' "${vault}/log"
+}
+
+# Open names the vault's account: with an API key, WARDN_CLIENT_EMAIL; else the email bw status gives after logging
+# in; and when neither is known, just the vault
+
+testOpenNamesAccount() {
+    local home; newHome home
+    local vault; newFakeVault vault
+    local output
+    output="${ runIn "${home}" "${vault}" env BW_CLIENTID=user.fake BW_CLIENTSECRET=fake WARDN_CLIENT_EMAIL=alex@example.com \
+        valt backup wardn/bitwarden -i "${keyFile}" -o "${ makeTempDir; }" 2>&1; }" || fail "${output}"
+    assertContains "The alex@example.com vault at https://vault.bitwarden.com will be backed up" "${ stripAnsi "${output}"; }"
+
+    output="${ runIn "${home}" "${vault}" env FAKE_BW_EMAIL=bob@example.com \
+        valt backup wardn/bitwarden -i "${keyFile}" -o "${ makeTempDir; }" 2>&1; }" || fail "${output}"
+    assertContains "The bob@example.com vault at https://vault.bitwarden.com will be backed up" "${ stripAnsi "${output}"; }"
+
+    output="${ runIn "${home}" "${vault}" valt backup wardn/bitwarden -i "${keyFile}" -o "${ makeTempDir; }" 2>&1; }" ||
+        fail "${output}"
+    assertContains "The vault at https://vault.bitwarden.com will be backed up" "${ stripAnsi "${output}"; }"
 }
 
 testWardnRejectsInclude() {

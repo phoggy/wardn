@@ -21,7 +21,8 @@ sourceBitwardenSettings() {
 }
 
 # ◇ The bitwarden source's Open hook: logs in to and unlocks the vault; on restore, on the server the backup came from,
-#   and checks that the vault is empty. Then says which vault it will export, or restore into.
+#   and checks that the vault is empty. Then says which vault it will export, or restore into: by its account's email
+#   address, if known (see vaultEmail).
 #
 # · ARGS
 #
@@ -37,11 +38,14 @@ sourceBitwardenOpen() {
             ", the Bitwarden server the backup was made from (set WARDN_SERVER_URL, or use wardn -u, for another)."
     fi
     openVault "${server}"
+    local email; email="${ vaultEmail; }"
+    local -a vault=("The vault at") # or, if its account's email is known, "The EMAIL vault at"
+    [[ -n ${email} ]] && vault=("The" bold literal "${email}" "vault at")
     if [[ ${mode} == restore ]]; then
         assertVaultEmpty "${server}"
-        show "The vault at" url "${server}" "is empty, so the backup will be restored into it."
+        show "${vault[@]}" url "${server}" "is empty, so the backup will be restored into it."
     else
-        show "The vault at" url "${server}" "will be backed up, with its attachments."
+        show "${vault[@]}" url "${server}" "will be backed up, with its attachments."
     fi
     return 0
 }
