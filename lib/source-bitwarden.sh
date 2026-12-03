@@ -33,15 +33,15 @@ sourceBitwardenOpen() {
     usingParentVaultSession || useParentVaultSession || checkBitwardenCli
     local server; server="${ _bitwardenServer "${mode}"; }"
     if [[ ${mode} == restore ]]; then
-        [[ -n ${WARDN_SERVER_URL:-} ]] || show "Restoring to" blue "${server}" glue \
+        [[ -n ${WARDN_SERVER_URL:-} ]] || show "Restoring to" url "${server}" glue \
             ", the Bitwarden server the backup was made from (set WARDN_SERVER_URL, or use wardn -u, for another)."
     fi
     openVault "${server}"
     if [[ ${mode} == restore ]]; then
         assertVaultEmpty "${server}"
-        show "The vault at" blue "${server}" "is empty, so the backup will be restored into it."
+        show "The vault at" url "${server}" "is empty, so the backup will be restored into it."
     else
-        show "The vault at" blue "${server}" "will be backed up, with its attachments."
+        show "The vault at" url "${server}" "will be backed up, with its attachments."
     fi
     return 0
 }

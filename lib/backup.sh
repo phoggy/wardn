@@ -79,8 +79,8 @@ extractVaultBackup() {
 
     if isLegacyVaultBackup "${backupFile}"; then
         local tarFile="${destDir}/legacy-backup.tar"
-        age -d -i "${identityFile}" -o "${tarFile}" "${backupFile}" || fail "could not decrypt ${backupFile}"
-        tar -xf "${tarFile}" -C "${destDir}" --strip-components=1 || fail "could not extract ${backupFile}"
+        age -d -i "${identityFile}" -o "${tarFile}" "${backupFile}" || fail "could not decrypt" path "${backupFile}"
+        tar -xf "${tarFile}" -C "${destDir}" --strip-components=1 || fail "could not extract" path "${backupFile}"
         rm -f "${tarFile}"
     else
         declare -g _backupServerUrl=''
@@ -133,6 +133,6 @@ _writeBackupManifest() {
         restore: {args: (["restore", "{archive}", "-i", "{identity}"] + (if $server == "" then [] else ["-u", $server] end)),
                   nix: $nix, brew: "rayvn-central/tap/wardn"}
     } + (if $server == "" then {} else {bitwardenServer: $server} end)' > "${manifestFile}" ||
-        fail "could not write ${manifestFile}"
+        fail "could not write" path "${manifestFile}"
     # lint-skip-end
 }

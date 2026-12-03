@@ -49,36 +49,36 @@ checkBitwardenCli() {
         local installedVersion
         installedVersion=${ bw --version; }
         if _vaultReleaseDaysAgo "${installedVersion}" daysAgo && (( daysAgo < soakDays )); then
-            stopSpinner spinnerId ": ${ show yellow "${bwPath}" "at ${installedVersion} (Nix, ${daysAgo}d old)"; }"
+            stopSpinner spinnerId ": ${ show path "${bwPath}" yellow "at ${installedVersion} (Nix, ${daysAgo}d old)"; }"
             echo
             show "Bitwarden CLI ${installedVersion} was released ${daysAgo} day(s) ago."
             show "Soak period (${soakDays} days) has not elapsed — consider waiting before using this build."
             echo
         else
-            stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} at ${installedVersion} (Nix)${_vaultDoneCheck}"
+            stopSpinner spinnerId ": ${ show path "${bwPath}" ;} at ${installedVersion} (Nix)${_vaultDoneCheck}"
         fi
     elif command -v brew &> /dev/null; then
         if HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --dry-run bitwarden-cli 2>&1 | grep -q "already installed"; then
-            stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} is up to date (via brew) at ${ bw --version; }${_vaultDoneCheck}"
+            stopSpinner spinnerId ": ${ show path "${bwPath}" ;} is up to date (via brew) at ${ bw --version; }${_vaultDoneCheck}"
         else
             local latestVersion
             latestVersion=${ brew info --json bitwarden-cli 2> /dev/null | jq -r '.[0].versions.stable'; }
             if [[ -n ${latestVersion} && ${latestVersion} != 'null' ]] && _vaultReleaseDaysAgo "${latestVersion}" daysAgo && (( daysAgo < soakDays )); then
-                stopSpinner spinnerId ": ${ show yellow "${bwPath}" "update available (${daysAgo}d old, ${soakDays}d soak)"; }"
+                stopSpinner spinnerId ": ${ show path "${bwPath}" yellow "update available (${daysAgo}d old, ${soakDays}d soak)"; }"
                 echo
                 show "Bitwarden CLI ${latestVersion} was released ${daysAgo} day(s) ago."
                 show "Skipping upgrade: soak period (${soakDays} days) has not elapsed — supply chain protection."
                 show "To upgrade now:" blue "HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade bitwarden-cli"
                 echo
             else
-                stopSpinner spinnerId ": ${ show bold red "${bwPath}" "is out of date." ;}"
+                stopSpinner spinnerId ": ${ show path "${bwPath}" bold red "is out of date." ;}"
                 echo
                 echo "Try executing: HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade bitwarden-cli"
                 bye
             fi
         fi
     else
-        stopSpinner spinnerId ": ${ show blue "${bwPath}" ;} at ${ bw --version; }${_vaultDoneCheck}"
+        stopSpinner spinnerId ": ${ show path "${bwPath}" ;} at ${ bw --version; }${_vaultDoneCheck}"
     fi
 }
 
@@ -95,11 +95,11 @@ openVault() {
     local serverUrl="$1"
     if (( ! _vaultUsingParentSession )); then
         local spinnerId vault='vault' _url
-        _url="${ show blue ${serverUrl}; }"
+        _url="${ show url "${serverUrl}"; }"
         if [[ -n ${BW_CLIENTID:-} ]]; then
             [[ -n ${BW_CLIENTEMAIL:-} ]] ||
                 fail "BW_CLIENTID is set, so BW_CLIENTEMAIL must be set to the email address for the account"
-            vault="${ show "vault" bold ${BW_CLIENTEMAIL}; }"
+            vault="${ show "vault" bold literal "${BW_CLIENTEMAIL}"; }"
         fi
         startSpinner spinnerId "Unlocking ${vault} at ${_url}"
         logoutFromVault force # just in case there is an active session
@@ -262,7 +262,7 @@ assertVaultEmpty() {
         echo
         echo "If you choose to empty the target vault:"
         echo
-        show "  1. In a browser, login at" blue "${serverUrl}" "."
+        show "  1. In a browser, login at" url "${serverUrl}" "."
         show "  2. In the left pane, under" bold "Settings" ", click" bold "My Account" "."
         show "  3. In the" red "Danger zone" "section, click" red "Purge vault" "."
         show "  4. In the popup, enter you master password and click" red "Purge vault" "."
@@ -568,7 +568,7 @@ _vaultUploadAttachments() {
         _vuFile="${_vuFiles[$(( _vuI + 1 ))]}"
         _vaultShowProgress "Uploading attachments" $(( _vuUploadedRef + 1 )) ${_vuTotal}
         bw create attachment --file "${_vuFile}" --itemid "${_vuIdMapRef[${_vuOldId}]}" > /dev/null ||
-            fail "could not upload ${_vuFile##*/}"
+            fail "could not upload" path "${_vuFile##*/}"
         (( _vuUploadedRef++ ))
     done
     if (( _vuUploadedRef < _vuBackupCount )); then

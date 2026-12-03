@@ -15,9 +15,9 @@ usage() {
     echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are never stored."
     echo "Using an API key simplifies login, requiring only master password input rather than full credentials. This is"
     echo "enabled by setting the BW_CLIENTID, BW_CLIENTSECRET and BW_CLIENTEMAIL environment variables, for details see"
-    show blue "https://bitwarden.com/help/personal-api-key/" glue "."
+    show url "https://bitwarden.com/help/personal-api-key/" glue "."
     echo
-    show "A backup is a valt backup (see" blue "${valtProjectUrl}" glue "): one secure archive, encrypted with" cyan "age" "and signed with"
+    show "A backup is a valt backup (see" url "${valtProjectUrl}" glue "): one secure archive, encrypted with" cyan "age" "and signed with"
     show "your valt key, so that tampering is detected on restore. It holds the vault (valt's" bold "wardn/bitwarden" "source), and the"
     show "sources in VALT_BACKUP_SOURCES too, e.g." bold "2fas" "for 2FAS authenticator tokens, so that everything needed to"
     show "recover is in one place (see" blue "valt sources" glue "). Your own public key (the .pub file next to the identity) is"
@@ -31,7 +31,7 @@ usage() {
     echo "Options:"
     echo
     echo "    -i, --identity PATH          Your valt private key file, used to sign backups and to restore them (default:"
-    show "                                 valt's default key, see 'valt default-key':" blue "${ tildePath "${defaultIdentityFile}"; }" glue ")."
+    show "                                 valt's default key, see 'valt default-key':" path "${defaultIdentityFile}" glue ")."
     echo "    -r, --recipient RECIPIENT    Also encrypt to the specified RECIPIENT (age public key). May be repeated."
     echo "    -R, --recipients-file PATH   Also encrypt to the recipients listed at PATH, e.g. a valt .pub file. May be repeated."
     echo "    --no-self                    Do not include your own public key as a recipient."
@@ -39,7 +39,7 @@ usage() {
     echo "    -p, --prefix PREFIX          Set a prefix for the backup file name."
     echo "    -z, --zone ZONE              The time zone for the timestamp in the backup file name: 'local', 'UTC' or a name"
     echo "                                 such as 'America/Los_Angeles' (default: local, the system time zone)."
-    show "    -u, --url URL                Set the URL for the Bitwarden server (default:" blue "${defaultServerUrl}" glue \
+    show "    -u, --url URL                Set the URL for the Bitwarden server (default:" url "${defaultServerUrl}" glue \
          "; for a"
     echo "                                 restore, the server the backup was made from)."
     echo "    -y, --yes                    Answer yes to the other sources' questions, e.g. whether to take a new 2FAS export."
@@ -184,7 +184,7 @@ createBackup() {
     newSourceBackup -b backupFile "${args[@]}" "${sources[@]}"
     local size; size=${ du -h "${backupFile}" | cut -d' ' -f2 | cut -d $'\t' -f1; }
     echo
-    show bold green "Vault backed up to" "${ tildePath "${backupFile}"; }" bold green "size:" bold "${size}"
+    show bold green "Vault backed up to" path "${backupFile}" bold green "size:" bold "${size}"
 }
 
 # Restores a backup: a valt backup with valt, or one made by an earlier wardn (see restoreOldBackup).
@@ -243,7 +243,7 @@ restoreOldBackup() {
     extractVaultBackup -i "${identityFile}" -o "${workDir}" -s backupServer "${restoreFile}" || fail
     if (( ! vaultUrlGiven )) && [[ -n ${backupServer} && ${backupServer} != "${vaultUrl}" ]]; then
         declare -g vaultUrl="${backupServer}"
-        show "Restoring to" blue "${vaultUrl}" glue ", the Bitwarden server the backup was made from (use -u for another)."
+        show "Restoring to" url "${vaultUrl}" glue ", the Bitwarden server the backup was made from (use -u for another)."
     fi
     saveIncludedFiles "${workDir}"
 
@@ -288,14 +288,14 @@ saveIncludedFiles() {
         if [[ -e ${destDir}/${file##*/} ]]; then
             (( kept++ ))
         else
-            cp -p "${file}" "${destDir}/" || fail "could not save ${file##*/} to ${ tildePath "${destDir}"; }"
+            cp -p "${file}" "${destDir}/" || fail "could not save" path "${file##*/}" error "to" path "${destDir}"
             (( saved++ ))
         fi
     done
 
-    local where; where="${ show bold blue "${ tildePath "${destDir}"; }"; }"
+    local where; where="${ show path "${destDir}"; }"
     local message=''
-    (( n > 1 )) && message="${ show nl bold blue "${ tildePath "${firstDir}"; }" "has files that differ from this backup's, so" \
+    (( n > 1 )) && message="${ show nl path "${firstDir}" "has files that differ from this backup's, so" \
                                     "it was left as it is."; }"$'\n'$'\n'
     if (( saved == 0 )); then
         message+="${ show "The files this backup includes are already saved, still encrypted, in ${where}:"; }"
