@@ -8,48 +8,55 @@ usage() {
     echo
     show bold "Create a backup of a Bitwarden vault or restore a vault from one, as a" cyan "valt" bold "backup."
     echo
-    show "Usage:" bold blue "${scriptName}" "backup [-i IDENTITY] [-r RECIPIENT]... [-R PATH]... [--no-self] [-b BACKUP_DIR] [-z ZONE]"
-    show "      " "                [-u URL] [-p PREFIX] [-l] [-y]"
+    show "Usage:" bold blue "${scriptName}" "backup [-i IDENTITY] [-r RECIPIENT]... [-R PATH]... [--no-self]"
+    show "      " "                [-b BACKUP_DIR] [-z ZONE] [-u URL] [-p PREFIX] [-l] [-y]"
     show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY] [-u URL]"
     echo
-    echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are never stored. Using"
-    echo "an API key simplifies login, requiring only master password input rather than full credentials. This is enabled by"
-    show "setting the BW_CLIENTID, BW_CLIENTSECRET environment variables (see" url "https://bitwarden.com/help/personal-api-key/"
-    echo "for details). When set, the WARDN_CLIENT_EMAIL environment variable is also required."
+    echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are"
+    echo "never stored. Using an API key simplifies login, requiring only master password input rather than"
+    echo "full credentials. This is enabled by setting the BW_CLIENTID, BW_CLIENTSECRET environment variables"
+    show "(see" url "https://bitwarden.com/help/personal-api-key/" "for details). When set, the WARDN_CLIENT_EMAIL"
+    echo "environment variable is also required."
     echo
-    show "A backup is a valt backup (see" url "${valtProjectUrl}" glue "): one secure archive, encrypted with" cyan "age" "and signed with"
-    show "your valt key, so that tampering is detected on restore. It holds the vault (valt's" bold "wardn/bitwarden" "source), and the"
-    show "sources in VALT_BACKUP_SOURCES too, e.g." bold "2fas" "for 2FAS authenticator tokens, so that everything needed to"
-    show "recover is in one place (see" blue "valt sources" glue "). Your own public key (the .pub file next to the identity) is"
-    show "always a recipient unless --no-self is given; create a valt key pair with" blue "valt keys" glue ". Backups made by earlier"
-    echo "versions of wardn can still be restored."
+    show "A backup is a valt backup (see" url "${valtProjectUrl}" glue "): one secure archive, encrypted with"
+    show cyan "age" "and signed with your valt key, so that tampering is detected on restore. It holds the vault"
+    show "(valt's" bold "wardn/bitwarden" "source), and the sources in VALT_BACKUP_SOURCES too, e.g." bold "2fas" "for 2FAS"
+    show "authenticator tokens, so that everything needed to recover is in one place (see" blue "valt sources" glue "). Your"
+    echo "own public key (the .pub file next to the identity) is always a recipient unless --no-self is given;"
+    show "create a valt key pair with" blue "valt keys" glue ". Backups made by earlier versions of wardn can still be"
+    echo "restored."
     echo
-    show bold green "Note" "Both operations store" italic "unencrypted" "vault data temporarily. It is kept in memory (RAM backed storage)"
-    show "rather than on disk, so that it cannot be recovered after it is deleted: storage set up by" blue "rayvn-tmp" glue ", /dev/shm on"
-    echo "Linux, or else a RAM disk created for the purpose on macOS."
+    show bold green "Note" "Both operations store" italic "unencrypted" "vault data temporarily. It is kept in memory (RAM backed"
+    echo "storage) rather than on disk, so that it cannot be recovered after it is deleted: storage set up by"
+    show blue "rayvn-tmp" glue ", /dev/shm on Linux, or else a RAM disk created for the purpose on macOS."
     echo
     echo "Options:"
     echo
-    echo "    -i, --identity PATH          Your valt private key file, used to sign backups and to restore them (default:"
-    show "                                 valt's default key, see 'valt default-key':" path "${defaultIdentityFile}" glue ")."
-    echo "    -r, --recipient RECIPIENT    Also encrypt to the specified RECIPIENT (age public key). May be repeated."
-    echo "    -R, --recipients-file PATH   Also encrypt to the recipients listed at PATH, e.g. a valt .pub file. May be repeated."
+    echo "    -i, --identity PATH          Your valt private key file, used to sign backups and to restore"
+    show "                                 them (default: valt's default key, see 'valt default-key':"
+    show "                                " path "${defaultIdentityFile}" glue ")."
+    echo "    -r, --recipient RECIPIENT    Also encrypt to the specified RECIPIENT (age public key). May be"
+    echo "                                 repeated."
+    echo "    -R, --recipients-file PATH   Also encrypt to the recipients listed at PATH, e.g. a valt .pub"
+    echo "                                 file. May be repeated."
     echo "    --no-self                    Do not include your own public key as a recipient."
     echo "    -b, --backup-dir PATH        Use the secure directory at PATH to store the encrypted backup."
     echo "    -p, --prefix PREFIX          Set a prefix for the backup file name."
-    echo "    -z, --zone ZONE              The time zone for the timestamp in the backup file name: 'local', 'UTC' or a name"
-    echo "                                 such as 'America/Los_Angeles' (default: local, the system time zone)."
-    show "    -u, --url URL                Set the URL for the Bitwarden server (default:" url "${defaultServerUrl}" glue \
-         "; for a"
-    echo "                                 restore, the server the backup was made from)."
-    echo "    -y, --yes                    Answer yes to the other sources' questions, e.g. whether to take a new 2FAS export."
+    echo "    -z, --zone ZONE              The time zone for the timestamp in the backup file name: 'local',"
+    echo "                                 'UTC' or a name such as 'America/Los_Angeles' (default: local, the"
+    echo "                                 system time zone)."
+    echo "    -u, --url URL                Set the URL for the Bitwarden server (default:"
+    show "                                " url "${defaultServerUrl}" glue "; for a restore, the server the backup"
+    echo "                                 was made from)."
+    echo "    -y, --yes                    Answer yes to the other sources' questions, e.g. whether to take a"
+    echo "                                 new 2FAS export."
     echo "    -l, --login                  Force full login even if API key environment variables are set."
     showCommonOptions --column 33 --env-vars envVars
-    bye "${@}"
+    bye "$@"
 }
 
 main() {
-    init "${@}"
+    init "$@"
     showHeader
     useParentVaultSession || checkBitwardenCli # before any prompt, so that the prompts come close together
     if [[ -n ${restoreFile} ]]; then
@@ -71,6 +78,7 @@ init() {
         ['WARDN_BACKUP_PREFIX']="Default backup file name prefix."
         ['WARDN_SERVER_URL']="The Bitwarden server, as -u gives it (default: ${defaultServerUrl}; for a restore, the backup's)."
         ['VALT_BACKUP_SOURCES']="Other sources to back up with the vault, separated by spaces, e.g. '2fas' (see 'valt sources')."
+        ['VALT_SNAPSHOT_MAX_AGE']="The age in days after which a backup warns that a kept export, e.g. of 2FAS tokens, is old (default: 90)."
     )
 
     namePrefix="${WARDN_BACKUP_PREFIX}"
@@ -100,23 +108,23 @@ init() {
     (( $# )) || usage
 
     while (( $# > 0 )); do
-        case "${1}" in
+        case "$1" in
             backup) operation=backup; unset restoreFile ;;
             restore)
                 operation=restore; shift
                 [[ ${1:-} == -h || ${1:-} == --help ]] && usage # not a backup file
-                setFileVar restoreFile "${1}"
+                setFileVar restoreFile "$1"
                 ;;
-            -r | --recipient) shift; recipients+=('-r' "${1}") ;;
-            -R | --recipients-file) shift; assertFile "${1}" "recipients file"; recipients+=('-R' "${1}") ;;
-            -i | --identity | --identity-file) shift; identityFile="${1}" ;;
+            -r | --recipient) shift; recipients+=('-r' "$1") ;;
+            -R | --recipients-file) shift; assertFile "$1" "recipients file"; recipients+=('-R' "$1") ;;
+            -i | --identity | --identity-file) shift; identityFile="$1" ;;
             --no-self) noSelf=1 ;;
-            --include | --no-include) usage "${1} is no longer used: back up other data with valt's sources, e.g." \
+            --include | --no-include) usage "$1 is no longer used: back up other data with valt's sources, e.g." \
                 "VALT_BACKUP_SOURCES='2fas' (see 'valt sources')" ;;
-            -b | --backup-dir) shift; setDirVar backupDir "${1}" "backup dir path" ;;
-            -p | --prefix) shift; namePrefix="${1}" ;;
-            -z | --zone) shift; timeZone="${1}"; timeStamp "${timeZone}" > /dev/null ;;
-            -u | --url) shift; vaultUrl="${1}"; vaultUrlGiven=1 ;;
+            -b | --backup-dir) shift; setDirVar backupDir "$1" "backup dir path" ;;
+            -p | --prefix) shift; namePrefix="$1" ;;
+            -z | --zone) shift; timeZone="$1"; timeStamp "${timeZone}" > /dev/null ;;
+            -u | --url) shift; vaultUrl="$1"; vaultUrlGiven=1 ;;
             -y | --yes) yes=1 ;;
             -l | --login) unset BW_CLIENTID BW_CLIENTSECRET WARDN_CLIENT_EMAIL BW_SESSION WARDN_DEV_BW_PWD ;;
             --update) updateCLI; exit 0 ;;
@@ -124,7 +132,7 @@ init() {
             -h | --help) usage ;;
             -v) projectVersion wardn; exit 0 ;;
             --version) projectVersion wardn true; exit 0 ;;
-            *) usage "Unknown argument: ${1}" ;;
+            *) usage "Unknown argument: $1" ;;
         esac
         shift
     done
@@ -165,9 +173,9 @@ showHeader() {
     clearTerminal
     echo
     if [[ -n ${restoreFile} ]]; then
-        header -u "Restore Vault Backup"
+        showHeader -u "Restore Vault Backup"
     else
-        header -u "Create Vault Backup"
+        showHeader -u "Create Vault Backup"
     fi
 }
 
@@ -366,4 +374,4 @@ updateCLI () { # TODO: harden and expose command!
 source rayvn.up 'rayvn/spinner' 'rayvn/terminal' 'rayvn/dependencies' 'valt/keys' 'valt/source' 'wardn/backup' \
     'wardn/vault' 'wardn/source-bitwarden' || exit
 
-main "${@}"
+main "$@"

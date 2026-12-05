@@ -72,7 +72,7 @@ roundTrip() {
     loadFixture
     checkVault "Checking the loaded vault"
 
-    header "Backing up with valt"
+    showHeader "Backing up with valt"
     local backupDir="${workDir}/backup"
     mkdir "${backupDir}" || fail
     valt backup wardn/bitwarden -y -o "${backupDir}" -i "${keyFile}" || fail "the backup failed"
@@ -81,7 +81,7 @@ roundTrip() {
 
     emptyVault -y
 
-    header "Restoring with valt"
+    showHeader "Restoring with valt"
     mkdir "${workDir}/restored" || fail
     valt restore "${backups[0]}" -o "${workDir}/restored" -i "${keyFile}" || fail "the restore failed"
 
@@ -149,7 +149,7 @@ logOut() {
 emptyVault() {
     local ask=$(( ! yes ))
     [[ $1 == -y ]] && ask=0
-    header "Emptying the vault"
+    showHeader "Emptying the vault"
     bw sync > /dev/null || fail "could not sync the vault"
     local vault; vault="${ bw export --format json --raw; }" || fail "could not export the vault"
     local -a itemIds folderIds
@@ -198,7 +198,7 @@ holdsOnlyTestData() {
 # Loads the test vault into the empty vault with restoreVault, as a restore would, then deletes the note it adds.
 
 loadFixture() {
-    header "Loading the test vault"
+    showHeader "Loading the test vault"
     ensureFixture
     assertVaultEmpty "${serverUrl}"
     local dir="${workDir}/load"
@@ -225,7 +225,7 @@ deleteRestoreNote() {
 # so that it checks what the server holds.
 
 checkVault() {
-    header "$1"
+    showHeader "$1"
     ensureFixture
     bw sync > /dev/null || fail "could not sync the vault"
     local dir; dir="${ makeTempDir; }"

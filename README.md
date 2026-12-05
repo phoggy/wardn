@@ -15,9 +15,10 @@ key. Restoring verifies and decrypts a backup, then imports it into a vault, att
 - **Others can recover it.** Your valt [paper key](https://rayvn.ink/valt/assets/sample-paper-key.pdf) explains to
   your successors how to use your key. A backup can be restored with only Nix installed (see
   [Restore Without Installing](#restore-without-installing)).
-- **Everything in one place.** A backup can include other encrypted files, such as your authenticator app's 2FA tokens
-  (see [Including other files](#including-other-files)), so that it is a complete recovery set.
-- **Your secrets stay off disk.** Your credentials are never stored: logging in and unlocking always ask for them. The
+- **Everything in one place.** A backup can also hold other sources, such as your authenticator app's 2FA tokens
+  (see [Backing up other sources](#backing-up-other-sources)), so that it is a complete recovery set.
+- **Your secrets stay off disk.** Your credentials are never stored: logging in and unlocking always ask for them
+  (see [Logging in](#logging-in)). The
   unencrypted vault data is kept only in memory-backed storage while wardn works, never on disk, unless none is
   available and you agree to use the disk (see [RAM-backed Temp Storage](#optional-ram-backed-temp-storage)).
 
@@ -28,58 +29,49 @@ wardn can be installed with [Homebrew](https://brew.sh) or [Nix](https://nixos.o
 
 ## Usage
 
-- **backup** - Export your Bitwarden vault to a [valt](https://github.com/phoggy/valt)
-  [secure archive](https://rayvn.ink/valt/api/valt-archive#secure-archives): encrypted with age and signed with your
-  valt key. Create a key pair first with `valt keys`.
-- **restore** - Verify, decrypt and import a vault backup, into the Bitwarden server it was made from unless `-u` gives
-  another. Backups made by earlier versions of wardn (age encrypted tar files) can still be restored.
+- **backup** - Back up your Bitwarden vault, attachments included, as a
+  [valt backup](https://github.com/phoggy/valt#backups): one secure archive, encrypted with age and signed with your
+  valt key, which can also hold other sources (see [Backing up other sources](#backing-up-other-sources)). Create a key
+  pair first with `valt keys`. It is `valt backup bitwarden`, with wardn's options for the server, the backup directory
+  and the file name.
+- **restore** - Verify, decrypt and restore a backup: the vault into an empty vault, on the Bitwarden server it was made
+  from unless `-u` gives another, and any other sources in it. It is `valt restore`. Backups made by earlier versions of
+  wardn can still be restored.
 
-`valt decrypt BACKUP` recognizes a wardn backup, and offers to restore it with wardn: installed, or with Nix or
-Homebrew.
+`valt decrypt BACKUP` recognizes a backup, and offers to restore it.
 
 Run `wardn --help` for options.
 
-### Including other files
+### Logging in
 
-A backup can also carry other encrypted files, so that everything needed to recover is in one place: for example,
-an export of an authenticator app's tokens, which you would not keep in Bitwarden itself.
-
-For example, with [2FAS](https://2fas.com): in the app, export a backup **with a password** (Settings → 2FAS
-Backup → Export), using a long random password that you save in your vault. Copy the export to your computer (it is
-encrypted, so it never exists unencrypted there), then:
+wardn logs in to and unlocks your vault with the Bitwarden CLI (`bw`), which asks for your credentials: they are never
+stored. With a [personal API key](https://bitwarden.com/help/personal-api-key/), only your master password is asked
+for. Set it in your environment, with your account's email address, which the key does not include:
 
 ```bash
-valt encrypt ~/Downloads/EXPORT.2fas -o ~/Recovery/tokens.2fas.age -f && rm ~/Downloads/EXPORT.2fas
-$EDITOR ~/Recovery/tokens.2fas.age.note  # how to recover the tokens: see below
-export WARDN_INCLUDE_PATH=~/Recovery     # e.g. in your profile
-wardn backup                             # includes ~/Recovery's .age and .valt files
+export BW_CLIENTID=user.xxxxxxxx BW_CLIENTSECRET=xxxxxxxx WARDN_CLIENT_EMAIL=alex@example.com
 ```
 
-Repeat the export whenever you add tokens.
+`--login` ignores them for one run, to log in with your email address and master password instead.
 
-**Say how to recover it.** Whoever restores the backup may not know what an included file is, or what to do with it,
-so give each one a note: a text file of the same name plus `.note`, as above. It is included with the file, and
-`wardn restore` shows it. For example:
+### Backing up other sources
 
-```text
-2FAS authenticator tokens: a password-protected export from the 2FAS app. To restore them to a phone:
+A backup can also hold other data you would need to recover, which you would not keep in Bitwarden itself: valt's
+other [backup sources](https://github.com/phoggy/valt#backups). Name them in `VALT_BACKUP_SOURCES`, and `wardn backup`
+backs them up with the vault.
 
-1. Open this file with the same key as the backup: valt decrypt tokens.2fas.age (gives tokens.2fas)
-2. Copy tokens.2fas to the phone, and in 2FAS: Settings → 2FAS Backup → Import.
-3. Enter the export password: it is in the restored vault, in the item "2FAS export password".
-4. Delete tokens.2fas from the computer and the phone.
-```
+For example, the tokens in the [2FAS](https://2fas.com) authenticator app:
 
-The note is encrypted in the backup, but should never hold the password itself: say where to find it.
+1. In the app, export a backup **with a password** (Settings → 2FAS Backup → Export), using a long random password that
+   you save in your vault, and copy the export to your Downloads folder.
+2. Add the source, e.g. in your profile: `export VALT_BACKUP_SOURCES=2fas`.
+3. Run `wardn backup`. It asks which vault item holds the export password (once), and offers to take the export: it
+   keeps it encrypted to your key in `~/valt-sources/`, deletes it from Downloads, and backs it up with the vault, then
+   and in later backups.
 
-- `WARDN_INCLUDE_PATH` lists files and directories, separated by `:`, whose `.age` and `.valt` files are included;
-  `--include PATH` adds more, and `--no-include` ignores the variable for one backup.
-- **Each must be signed by, and openable with, your valt key**, or the backup fails. So the key that opens the
-  backup opens everything in it, and a file someone else made can't be slipped in. Other recipients are fine.
-- They are included still encrypted, and wardn warns about any not modified for 90 days
-  (`WARDN_INCLUDE_MAX_AGE_DAYS`): re-export them when they change.
-- `wardn restore` saves them, still encrypted, next to the backup (`BACKUP-included/`), and shows each one's note;
-  open each with `valt decrypt FILE`.
+Export again when you add tokens: backups warn once the kept export is more than 90 days old. `wardn restore` saves the
+export, still encrypted, next to the backup (`BACKUP-restored/`), and says how to open it and get it back into 2FAS, and
+where the restored vault keeps its password.
 
 ## Restore Without Installing
 
@@ -93,7 +85,7 @@ nix run github:phoggy/wardn#restore -- restore BACKUP_FILE -i KEY_FILE
 ## Best Practices
 
 A backup holds your whole vault, so it needs the care the vault itself gets. One that includes your 2FA tokens (see
-[Including other files](#including-other-files)) holds your second factors as well: that is what makes it a complete
+[Backing up other sources](#backing-up-other-sources)) holds your second factors as well: that is what makes it a complete
 recovery set, opened by your valt key alone, and why these practices matter.
 
 - **Follow valt's [best practices](https://github.com/phoggy/valt#best-practices):** keep backups apart from your paper
@@ -101,8 +93,8 @@ recovery set, opened by your valt key alone, and why these practices matter.
   reach without Bitwarden, and type it only on a computer you trust.
 - **Keep more than one backup, in more than one place,** e.g. on a NAS and in cloud storage: a backup is only useful if
   it survives whatever happened to the original.
-- **Keep the set current.** Back up after changing your vault, and export included files again when they change (wardn
-  warns about any older than 90 days).
+- **Keep the set current.** Back up after changing your vault, and export your 2FA tokens again when they change
+  (backups warn once the kept export is more than 90 days old).
 - **Keep Bitwarden's two-step login recovery code in the vault,** as a secure note, so that every backup has it. If you
   lose your two-step login device, it is in the backup's vault export: `valt decrypt BACKUP --extract` gives it. That
   writes your whole vault, unencrypted, to the current directory: do it on a computer you trust, and delete the files as
