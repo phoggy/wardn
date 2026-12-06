@@ -69,11 +69,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796347270,
-        "narHash": "sha256-eg9+EDAbftGPXzqT7/lGyEKOF/Ge6zfP2b6/sGDE6EE=",
+        "lastModified": 1796513282,
+        "narHash": "sha256-VlT9wnvTmiHBsXYeI0+XystKuJB1gYLZ0anioUgSL5I=",
         "owner": "phoggy",
         "repo": "rayvn",
-        "rev": "57ea83f5583b0d680ff0933f79a91f9dcc6387f5",
+        "rev": "829d6d543166e67285165dc236b7bd0e42c1aeb4",
         "type": "github"
       },
       "original": {
@@ -119,11 +119,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796348890,
-        "narHash": "sha256-astEdQn9DoothDBc4Ch3IBei3bHrCHft9iWGi0vOfKw=",
+        "lastModified": 1796515700,
+        "narHash": "sha256-CvcXS49tjvmu7s/CXcb/W4wFC8E7ieEfXG46ta3kNmA=",
         "owner": "phoggy",
         "repo": "valt",
-        "rev": "3f739979a5f969399963f5a37699f3f0e3a6f6f9",
+        "rev": "e83d4a4591ee57dbade30b5d36d68a0c2dd60147",
         "type": "github"
       },
       "original": {
