@@ -57,7 +57,7 @@ usage() {
 
 main() {
     init "$@"
-    showHeader
+    showBackupHeader
     useParentVaultSession || checkBitwardenCli # before any prompt, so that the prompts come close together
     if [[ -n ${restoreFile} ]]; then
         restoreBackup
@@ -169,7 +169,7 @@ init() {
     addExitHandler cleanup
 }
 
-showHeader() {
+showBackupHeader() {
     clearTerminal
     echo
     if [[ -n ${restoreFile} ]]; then
