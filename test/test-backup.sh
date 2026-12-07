@@ -156,7 +156,7 @@ testBackupIncludedFilesExtract() {
     local restoreDir; restoreDir="${ makeTempDir; }"
     extractVaultBackup -i "${keyFile}" -o "${restoreDir}" "${backup}" > /dev/null 2>&1 || fail "extract failed"
     assertVaultRestored "${restoreDir}"
-    assertFile "${restoreDir}/included/tokens.2fas.age.minisig"
+    assertFile "${restoreDir}/included/tokens.2fas.age.minisig2"
     assertEqual 'secret tokens.2fas' "${ decrypt -i "${keyFile}" "${restoreDir}/included/tokens.2fas.age"; }"
 }
 
