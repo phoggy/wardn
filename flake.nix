@@ -24,6 +24,18 @@
         rayvnPkg = rayvn.packages.${system}.default;
         valtPkg = valt.packages.${system}.default;
 
+        # valt signs with post-quantum (SLH-DSA) keys, which need minisign 2.0 or later, but nixpkgs has 0.12. Build 2.0
+        # with nixpkgs' own recipe, as valt's flake does, until nixpkgs catches up, then switch back to pkgs.minisign.
+        minisignPkg = pkgs.minisign.overrideAttrs (old: rec {
+          version = "2.0.0";
+          src = pkgs.fetchFromGitHub {
+            owner = "jedisct1";
+            repo = "minisign";
+            rev = version;
+            hash = "sha256-+prpTA2S62NZZiLhy2q48uV99Lr1i/Q1Gl0Yz+urwG0=";
+          };
+        });
+
         # Runtime dependencies
         # bitwarden-cli fails to build in Nix sandbox on macOS (needs xcodebuild
         # for native node modules). On macOS it falls through to system PATH.
@@ -41,7 +53,7 @@
           pkgs.gnutar
           pkgs.xz
           pkgs.unzip
-          pkgs.minisign
+          minisignPkg
           pkgs.pdfcpu
           pkgs.curl
         ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
@@ -154,7 +166,7 @@ EOF
             wrapProgram "$out/bin/wardn" \
               --prefix PATH : "$out/bin:${pkgs.lib.makeBinPath ([
                 pkgs.bash rayvnPkg valtPkg pkgs.jq pkgs.age pkgs.gawk pkgs.gnused pkgs.gnugrep
-                pkgs.coreutils pkgs.gnutar pkgs.xz pkgs.minisign pkgs.curl
+                pkgs.coreutils pkgs.gnutar pkgs.xz minisignPkg pkgs.curl
               ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
                 pkgs.bitwarden-cli
               ])}"
