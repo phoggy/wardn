@@ -2,8 +2,8 @@
 
 projectName='wardn'
 projectDescription='Encrypted Bitwarden vault backups. Built with rayvn and valt.'
-projectVersion='0.3.1+'
-projectReleaseDate=''
+projectVersion='0.3.2'
+projectReleaseDate='2026-12-07 17:09:14 PST'
 docsWorktree='../wardn-pages'
 
 # Brew formula metadata (used by rayvn/dependencies for formula generation and runtime dep checks)
