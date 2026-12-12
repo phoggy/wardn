@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 
 projectName='wardn'
-projectDescription='Encrypted Bitwarden vault backups. Built with rayvn and valt.'
+projectDescription='Now part of valt, whose bitwarden source backs up Bitwarden vaults.'
 projectVersion='0.3.2+'
 projectReleaseDate=''
 docsWorktree='../wardn-pages'
 
-# Brew formula metadata (used by rayvn/dependencies for formula generation and runtime dep checks)
-# gnugrep, coreutils, gnutar, xz and unzip are listed in flake.nix because Nix wrappers use a minimal PATH; macOS and
-# Linux already provide them (macOS tar handles .xz itself), so they are not brew dependencies or checked for.
-declare -A nixBrewMap=([gnused]='gnu-sed')
-declare -a nixBrewExclude=(curl gnugrep coreutils gnutar xz unzip)
-declare -A nixBinaryMap=([bitwarden-cli]='bw' [gnused]='gsed')
-declare -a pagesExclude=('security-kit') # left out of the site until it works (see generateSecurityKit)
 # Note: rayvnPkg → rayvn-central/tap/rayvn, valtPkg → rayvn-central/tap/valt (the tap releases publish to)

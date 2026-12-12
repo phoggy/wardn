@@ -1,133 +1,64 @@
 #!/usr/bin/env rayvn-bash
-# shellcheck disable=SC2155
 
-# TODO: what to do about account recovery code?
+# wardn is now part of valt: valt's bitwarden source backs up and restores Bitwarden vaults, with 'valt backup' and
+# 'valt restore'. This last version of wardn shows the valt command that does what a wardn command did, and stops,
+# failing, so that a script that runs wardn does not silently do nothing.
 
-# shellcheck disable=SC2120
 usage() {
     echo
-    show bold "Create a backup of a Bitwarden vault or restore a vault from one, as a" cyan "valt" bold "backup."
+    show bold "wardn is now part of" bold cyan "valt" glue bold "."
     echo
     show "Usage:" bold blue "${scriptName}" "backup [-i IDENTITY] [-r RECIPIENT]... [-R PATH]... [--no-self]"
     show "      " "                [-b BACKUP_DIR] [-z ZONE] [-u URL] [-p PREFIX] [-l] [-y]"
-    show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY] [-u URL]"
+    show "      " bold blue "${scriptName}" "restore BACKUP_FILE [-i IDENTITY] [-u URL] [-l]"
     echo
-    echo "The Bitwarden CLI is used to access the vault. Login/unlock requires user input: credentials are"
-    echo "never stored. Using an API key simplifies login, requiring only master password input rather than"
-    echo "full credentials. This is enabled by setting the BW_CLIENTID, BW_CLIENTSECRET environment variables"
-    show "(see" url "https://bitwarden.com/help/personal-api-key/" "for details). When set, the WARDN_CLIENT_EMAIL"
-    echo "environment variable is also required."
+    echo "Shows the valt command that does what this wardn command did, then stops: run that instead."
+    show "Backups made with wardn 0.3 are valt backups, which" bold "valt restore" "restores. A backup made with"
+    show "wardn 0.2 or earlier restores with wardn 0.3.2:" bold "${legacyRestore} BACKUP_FILE"
     echo
-    show "A backup is a valt backup (see" url "${valtProjectUrl}" glue "): one secure archive, encrypted with"
-    show cyan "age" "and signed with your valt key, so that tampering is detected on restore. It holds the vault"
-    show "(valt's" bold "wardn/bitwarden" "source), and the sources in VALT_BACKUP_SOURCES too, e.g." bold "2fas" "for 2FAS"
-    show "authenticator tokens, so that everything needed to recover is in one place (see" blue "valt sources" glue "). Your"
-    echo "own public key (the .pub file next to the identity) is always a recipient unless --no-self is given;"
-    show "create a valt key pair with" blue "valt keys" glue ". Backups made by earlier versions of wardn can still be"
-    echo "restored."
-    echo
-    show bold green "Note" "Both operations store" italic "unencrypted" "vault data temporarily. It is kept in memory (RAM backed"
-    echo "storage) rather than on disk, so that it cannot be recovered after it is deleted: storage set up by"
-    show blue "rayvn-tmp" glue ", /dev/shm on Linux, or else a RAM disk created for the purpose on macOS."
-    echo
-    echo "Options:"
-    echo
-    echo "    -i, --identity PATH          Your valt private key file, used to sign backups and to restore"
-    show "                                 them (default: valt's default key, see 'valt default-key':"
-    show "                                " path "${defaultIdentityFile}" glue ")."
-    echo "    -r, --recipient RECIPIENT    Also encrypt to the specified RECIPIENT (age public key). May be"
-    echo "                                 repeated."
-    echo "    -R, --recipients-file PATH   Also encrypt to the recipients listed at PATH, e.g. a valt .pub"
-    echo "                                 file. May be repeated."
-    echo "    --no-self                    Do not include your own public key as a recipient."
-    echo "    -b, --backup-dir PATH        Use the secure directory at PATH to store the encrypted backup."
-    echo "    -p, --prefix PREFIX          Set a prefix for the backup file name."
-    echo "    -z, --zone ZONE              The time zone for the timestamp in the backup file name: 'local',"
-    echo "                                 'UTC' or a name such as 'America/Los_Angeles' (default: local, the"
-    echo "                                 system time zone)."
-    echo "    -u, --url URL                Set the URL for the Bitwarden server (default:"
-    show "                                " url "${defaultServerUrl}" glue "; for a restore, the server the backup"
-    echo "                                 was made from)."
-    echo "    -y, --yes                    Answer yes to the other sources' questions, e.g. whether to take a"
-    echo "                                 new 2FAS export."
-    echo "    -l, --login                  Force full login even if API key environment variables are set."
-    showCommonOptions --column 33 --env-vars envVars
+    show "See" url "${valtBitwardenUrl}"
     bye "$@"
 }
 
 main() {
     init "$@"
-    showBackupHeader
-    useParentVaultSession || checkBitwardenCli # before any prompt, so that the prompts come close together
-    if [[ -n ${restoreFile} ]]; then
-        restoreBackup
-    else
-        createBackup
-    fi
+    showValtCommand
+    exit 1 # the command was not run
 }
 
 init() {
-    declare -gr defaultIdentityFile="${ defaultValtKeyFile; }"
-    declare -gr defaultServerUrl='https://vault.bitwarden.com'
-    declare -gr bitwardenSource='wardn/bitwarden'
-    declare -gAr envVars=(
-        ['BW_CLIENTID']="Bitwarden API key."
-        ['BW_CLIENTSECRET']="Bitwarden API key secret."
-        ['WARDN_CLIENT_EMAIL']="The email address of the account BW_CLIENTID is for (required with it)."
-        ['WARDN_BACKUP_DIR']="Default backup destination directory."
-        ['WARDN_BACKUP_PREFIX']="Default backup file name prefix."
-        ['WARDN_SERVER_URL']="The Bitwarden server, as -u gives it (default: ${defaultServerUrl}; for a restore, the backup's)."
-        ['VALT_BACKUP_SOURCES']="Other sources to back up with the vault, separated by spaces, e.g. '2fas' (see 'valt sources')."
-        ['VALT_SNAPSHOT_MAX_AGE']="The age in days after which a backup warns that a kept export, e.g. of 2FAS tokens, is old (default: 90)."
-    )
+    declare -gr valtBitwardenUrl='https://github.com/phoggy/valt#bitwarden'
+    declare -gr legacyRestore='nix run github:phoggy/wardn/v0.3.2#restore -- restore'
 
-    namePrefix="${WARDN_BACKUP_PREFIX}"
-    timeZone='local'
-    vaultUrl=
-    vaultUrlGiven=0
-    restoreFile=
     operation=
-    yes=0
-
-    # Variables that are no longer used: say so rather than silently ignore them
-
-    [[ -n ${WARDN_SECURE_TEMP_DIR:-} ]] && warn "WARDN_SECURE_TEMP_DIR is no longer used: RAM backed storage is used for" \
-        "the unencrypted vault data whenever possible."
-    [[ -n ${WARDN_RECIPIENT:-} ]] && warn "WARDN_RECIPIENT is no longer used: your valt key is always a recipient;" \
-        "use -r or -R for others."
-    [[ -n ${WARDN_IDENTITY:-} ]] && warn "WARDN_IDENTITY is no longer used: use 'valt default-key' to set the default" \
-        "key, or -i."
-    [[ -n ${WARDN_INCLUDE_PATH:-} || -n ${WARDN_INCLUDE_MAX_AGE_DAYS:-} ]] && warn "WARDN_INCLUDE_PATH and" \
-        "WARDN_INCLUDE_MAX_AGE_DAYS are no longer used: back up other data with valt's sources, e.g." \
-        "VALT_BACKUP_SOURCES='2fas' (see 'valt sources')."
-
-    recipients=()
-    identityFile="${defaultIdentityFile}"
-    noSelf=0
+    restoreFile=
+    serverUrl=
+    login=0
+    declare -ga identityArgs=()
+    declare -ga backupArgs=()
+    declare -ga notes=()
 
     (( $# )) || usage
 
     while (( $# > 0 )); do
         case "$1" in
-            backup) operation=backup; unset restoreFile ;;
+            backup) operation=backup ;;
             restore)
                 operation=restore; shift
                 [[ ${1:-} == -h || ${1:-} == --help ]] && usage # not a backup file
-                setFileVar restoreFile "$1"
+                [[ -n ${1:-} ]] || usage "restore needs a BACKUP_FILE"
+                restoreFile="$1"
                 ;;
-            -r | --recipient) shift; recipients+=('-r' "$1") ;;
-            -R | --recipients-file) shift; assertFile "$1" "recipients file"; recipients+=('-R' "$1") ;;
-            -i | --identity | --identity-file) shift; identityFile="$1" ;;
-            --no-self) noSelf=1 ;;
-            --include | --no-include) usage "$1 is no longer used: back up other data with valt's sources, e.g." \
-                "VALT_BACKUP_SOURCES='2fas' (see 'valt sources')" ;;
-            -b | --backup-dir) shift; setDirVar backupDir "$1" "backup dir path" ;;
-            -p | --prefix) shift; namePrefix="$1" ;;
-            -z | --zone) shift; timeZone="$1"; timeStamp "${timeZone}" > /dev/null ;;
-            -u | --url) shift; vaultUrl="$1"; vaultUrlGiven=1 ;;
-            -y | --yes) yes=1 ;;
-            -l | --login) unset BW_CLIENTID BW_CLIENTSECRET WARDN_CLIENT_EMAIL BW_SESSION WARDN_DEV_BW_PWD ;;
-            --update) updateCLI; exit 0 ;;
+            -i | --identity | --identity-file) shift; identityArgs=(-i "$1") ;;
+            -r | --recipient) shift; backupArgs+=(-r "$1") ;;
+            -R | --recipients-file) shift; backupArgs+=(-R "$1") ;;
+            --no-self) backupArgs+=(--no-self) ;;
+            -b | --backup-dir) shift; backupArgs+=(-o "$1") ;;
+            -p | --prefix) shift; backupArgs+=(-n "$1-backup") ;; # wardn named a backup PREFIX-backup-TIME
+            -z | --zone) shift; backupArgs+=(-z "$1") ;;
+            -y | --yes) backupArgs+=(-y) ;;
+            -u | --url) shift; serverUrl="$1" ;;
+            -l | --login) login=1 ;;
             --debug*) setDebug "$@"; shift $? ;;
             -h | --help) usage ;;
             -v) projectVersion wardn; exit 0 ;;
@@ -138,240 +69,65 @@ init() {
     done
 
     [[ -n ${operation} ]] || usage "Specify backup or restore."
-    [[ -f ${identityFile} ]] || usage "identity file not found: ${ tildePath "${identityFile}"; } (create one with 'valt keys')"
-    if [[ -z ${vaultUrl} && -n ${WARDN_SERVER_URL:-} ]]; then
-        vaultUrl="${WARDN_SERVER_URL}"
-        vaultUrlGiven=1
-    fi
-    [[ -n ${vaultUrl} ]] || vaultUrl="${defaultServerUrl}"
-    (( vaultUrlGiven )) && export WARDN_SERVER_URL="${vaultUrl}" # the bitwarden source's server, for this run
-
-    if [[ -z ${restoreFile} ]]; then
-
-        # backup: your own public key is a recipient unless --no-self
-
-        if [[ -z ${backupDir} ]]; then
-            [[ -n ${WARDN_BACKUP_DIR} ]] || usage "Secure backup directory not specified."
-            setDirVar backupDir "${WARDN_BACKUP_DIR}"
-        fi
-        if (( ! noSelf )); then
-            local selfPublicKey="${identityFile%.${valtPrivateKeySuffix}}.${valtPublicKeySuffix}"
-            [[ -f ${selfPublicKey} ]] || usage "public key not found: ${ tildePath "${selfPublicKey}"; } (or use --no-self)"
-            recipients+=('-R' "${selfPublicKey}")
-        fi
-        (( ${#recipients[@]} )) || usage "--no-self requires at least one --recipient or --recipients-file"
-        assertCompatibleRecipients "${recipients[@]}" # before logging in and exporting the vault
-        [[ -n ${namePrefix} ]] || namePrefix="${USER}"
-        declare -gr backupName="${namePrefix}-backup"
-    fi
-
-    checkProjectDependencies 'wardn'
-    addExitHandler cleanup
+    [[ -n ${serverUrl} ]] || serverUrl="${WARDN_SERVER_URL:-}"
 }
 
-showBackupHeader() {
-    clearTerminal
-    echo
-    if [[ -n ${restoreFile} ]]; then
-        showHeader -u "Restore Vault Backup"
+# Shows the valt command for the wardn command, with notes on what differs.
+
+showValtCommand() {
+    local -a command=()
+    (( login )) && command+=(env -u BW_CLIENTID -u BW_CLIENTSECRET -u BW_SESSION)
+    if [[ ${operation} == restore ]]; then
+        [[ -n ${serverUrl} ]] && command+=("VALT_BITWARDEN_SERVER=${serverUrl}")
+        command+=(valt restore "${restoreFile}" "${identityArgs[@]}")
+        notes+=("A backup made with wardn 0.2 or earlier restores with wardn 0.3.2 instead: ${legacyRestore} ...")
     else
-        showHeader -u "Create Vault Backup"
+        local -a sources=() others=()
+        read -r -a others <<< "${VALT_BACKUP_SOURCES:-}"
+        local source
+        for source in bitwarden "${others[@]}"; do
+            [[ ${source} == */bitwarden && ${source} != */*/* ]] && source=bitwarden
+            memberOf "${source}" sources || sources+=("${source}")
+        done
+        command+=(valt backup "${sources[@]}" "${identityArgs[@]}" "${backupArgs[@]}")
+        [[ -n ${serverUrl} ]] && notes+=("valt asks which Bitwarden server your vault is on the first time, and remembers it: answer ${serverUrl}.")
     fi
-}
-
-# Backs up the vault, and the sources in VALT_BACKUP_SOURCES, as a valt backup.
-
-createBackup() {
-    local -a sources=("${bitwardenSource}") others=()
-    read -r -a others <<< "${VALT_BACKUP_SOURCES:-}"
-    sources+=("${others[@]}")
-    local -a args=(-i "${identityFile}" "${recipients[@]}" -o "${backupDir}" -n "${backupName}" -z "${timeZone}")
-    (( yes )) && args+=(-y)
-
-    local backupFile
-    newSourceBackup -b backupFile "${args[@]}" "${sources[@]}"
-    local size; size=${ du -h "${backupFile}" | cut -d' ' -f2 | cut -d $'\t' -f1; }
-    echo
-    show bold green "Vault backed up to" path "${backupFile}" bold green "size:" bold "${size}"
-}
-
-# Restores a backup: a valt backup with valt, or one made by an earlier wardn (see restoreOldBackup).
-
-restoreBackup() {
-    local rayvnTest_ValtKeyPassphrase="${rayvnTest_ValtKeyPassphrase}" # asked for once, for both steps below
-    if ! isLegacyVaultBackup "${restoreFile}"; then
-        prepareValtKey "${identityFile}"
-        local kind; kind="${ backupKind "${restoreFile}"; }"
-        if [[ ${kind} == 'valt backup' ]]; then
-            restoreSourceBackup "${restoreFile}" -i "${identityFile}"
-            return 0
-        fi
-    fi
-    restoreOldBackup
-}
-
-# Outputs the kind a secure archive's manifest says it is (e.g. 'valt backup', 'wardn vault backup'), or nothing.
-
-backupKind() {
-    local dir; dir="${ makeTempDir; }"
-    declare -g archiveKind=''
-    extractSecureArchive -i "${identityFile}" -o "${dir}" --manifest-handler readArchiveKind "$1" > /dev/null || fail
-    echo "${archiveKind}"
-}
-
-# The manifest handler for backupKind: notes the kind, and stops the extract.
-
-readArchiveKind() {
-    archiveKind="${ jq -r '.kind // empty' "$1"; }"
-    return 1
-}
-
-# Restores a backup made by wardn 0.2 and earlier: a wardn vault backup (vault.json, attachments and included files),
-# or a legacy age encrypted tar file. It is extracted first, so that one that cannot be opened stops the restore early,
-# and so that the vault is unlocked on the Bitwarden server the backup was made from, unless -u was given.
-
-restoreOldBackup() {
-    local backupMb; backupMb="${ du -sm "${restoreFile}" | gawk '{print $1}'; }"
-    local workDir isRamBacked
-    makeSecureTempDir workDir isRamBacked $(( backupMb * 20 + 64 ))
-    if (( ! isRamBacked )); then
-        local choice
-        warn "Could not create RAM backed storage for the unencrypted vault data."
-        show "   It will be stored on disk and deleted on exit, but deleted files may still be recoverable." nl
-        confirm "Do you want to continue?" no yes choice || bye
-        (( choice == 0 )) && bye
-    fi
-
-    if usingParentVaultSession; then
-        echo "Preparing backup. You will be asked for your valt key's passphrase."
-    else
-        echo "Preparing backup. You will be asked for your valt key's passphrase, then to log in to Bitwarden."
-    fi
-    local backupServer
-    extractVaultBackup -i "${identityFile}" -o "${workDir}" -s backupServer "${restoreFile}" || fail
-    if (( ! vaultUrlGiven )) && [[ -n ${backupServer} && ${backupServer} != "${vaultUrl}" ]]; then
-        declare -g vaultUrl="${backupServer}"
-        show "Restoring to" url "${vaultUrl}" glue ", the Bitwarden server the backup was made from (use -u for another)."
-    fi
-    saveIncludedFiles "${workDir}"
-
-    openVault "${vaultUrl}"
-    assertVaultEmpty "${vaultUrl}"
-    local items folders attachments
-    restoreVault "${workDir}" "${restoreFile##*/}" items folders attachments
-    logoutFromVault show
+    (( login )) && notes+=("Without the API key variables, valt logs in with your email address and master password.")
+    addRenamedVariableNotes
 
     echo
-    show bold green "Restore completed."
+    show bold "wardn is now part of" bold cyan "valt" glue bold ". Instead of this command, run:"
     echo
-    echo "A note named '${ restoreNoteName; }' was added to your vault with details of this operation."
+    local commandText; commandText="${ printf '%q ' "${command[@]}"; }"
+    show "   " bold "${commandText% }"
+    if (( ${#notes[@]} )); then
+        echo
+        local note
+        for note in "${notes[@]}"; do
+            show "  ◦" "${note}"
+        done
+    fi
     echo
-    local suffix; suffix="${ (( attachments > 0 )) && echo ' and attachments.' || echo '.'; }"
-    echo "You may need to logout/login to see all restored items${suffix}"
-    showSavedIncludedFiles
+    show "See" url "${valtBitwardenUrl}"
+    echo
 }
 
-# Saves the files an old backup includes, if any, next to it, in BACKUP-included: they are still encrypted, so need no
-# secure storage. Files already there are kept: files missing from it are added, and if any file there differs from
-# the backup's (e.g. from another backup), the backup's are saved to BACKUP-included-2 (or -3, ...) instead, so that
-# one directory always has them all. Sets includedFilesMessage to what to show about them once the restore is done,
-# since their notes may need the restored vault (see showSavedIncludedFiles).
+# Adds a note for each wardn variable that is set, naming valt's (valt still reads the old ones for now, with a warning).
 
-saveIncludedFiles() {
-    declare -g includedFilesMessage=''
-    declare -g includedFilesDir=''
-    local includedDir="$1/included"
-    [[ -d ${includedDir} ]] || return 0
-    local firstDir="${restoreFile%.valt}-included" destDir n=1
-    destDir="${firstDir}"
-    while [[ -e ${destDir} ]] && includedFilesDiffer "${includedDir}" "${destDir}"; do
-        (( n++ ))
-        destDir="${firstDir}-${n}"
+addRenamedVariableNotes() {
+    local -A renamed=(
+        ['WARDN_BACKUP_DIR']='VALT_BACKUP_DIR'
+        ['WARDN_BACKUP_PREFIX']='VALT_BACKUP_NAME'
+        ['WARDN_CLIENT_EMAIL']='VALT_BITWARDEN_EMAIL'
+    )
+    local name
+    for name in WARDN_BACKUP_DIR WARDN_BACKUP_PREFIX WARDN_CLIENT_EMAIL; do
+        [[ -n ${!name:-} ]] && notes+=("${name} is now ${renamed[${name}]}.")
     done
-    ensureDir "${destDir}"
-
-    local file saved=0 kept=0
-    for file in "${includedDir}"/*; do
-        [[ -f ${file} ]] || continue
-        if [[ -e ${destDir}/${file##*/} ]]; then
-            (( kept++ ))
-        else
-            cp -p "${file}" "${destDir}/" || fail "could not save" path "${file##*/}" error "to" path "${destDir}"
-            (( saved++ ))
-        fi
-    done
-
-    local where; where="${ show path "${destDir}"; }"
-    local message=''
-    (( n > 1 )) && message="${ show nl path "${firstDir}" "has files that differ from this backup's, so" \
-                                    "it was left as it is."; }"$'\n'$'\n'
-    if (( saved == 0 )); then
-        message+="${ show "The files this backup includes are already saved, still encrypted, in ${where}:"; }"
-    elif (( kept )); then
-        message+="${ show "Saved the files this backup includes, still encrypted, to ${where}" \
-                          " (which had some of them already):"; }"
-    else
-        message+="${ show "Saved the files this backup includes, still encrypted, to ${where}" glue ":"; }"
-    fi
-    includedFilesMessage="${message}"
-    includedFilesDir="${destDir}"
-}
-
-# Succeeds if dir is not a directory, or has a file that differs from the file of the same name in includedDir.
-
-includedFilesDiffer() {
-    local includedDir="$1" dir="$2" file
-    [[ -d ${dir} ]] || return 0
-    for file in "${includedDir}"/*; do
-        [[ -f ${file} && -e ${dir}/${file##*/} ]] || continue
-        cmp -s "${file}" "${dir}/${file##*/}" || return 0
-    done
-    return 1
-}
-
-# Shows what saveIncludedFiles did, if the backup includes files: where they are, and each one's note. Shown once: at
-# the end of a restore, or on exit if it stops before then.
-
-showSavedIncludedFiles() {
-    [[ -n ${includedFilesMessage:-} ]] || return 0
-    local message="${includedFilesMessage}"
-    includedFilesMessage=''
-    showIncludedFiles "${includedFilesDir}" "${message}"
+    [[ -n ${WARDN_SERVER_URL:-} ]] && notes+=("WARDN_SERVER_URL is now a setting of valt's bitwarden source (for a restore, VALT_BITWARDEN_SERVER).")
     return 0
 }
 
-cleanup() {
-    logoutFromVault # the secure work dirs are removed by rayvn on exit
-    showSavedIncludedFiles # if a restore stopped before showing them
-}
-
-updateCLI () { # TODO: harden and expose command!
-    local url
-    local installFile; installFile=${ command -v bw; }
-    local installDir; installDir=${ dirname ${installFile}; }
-    echo "Installed version: ${ ${installFile} --version; }"
-    if [[ -z ${url} ]]; then
-        local response; response=${ bw update | grep http; }
-        if [[ -n ${response} ]]; then
-            url="http${response##*http}"
-        fi
-    fi
-    if [[ "${url}" ]]; then
-        local tempFile="${installFile}.zip"
-        curl "${url}" -L -o "${tempFile}" 2> /dev/null || return
-        rm "${installFile}" 2>&1 > /dev/null
-        unzip -q -u "${tempFile}" -d "${installDir}"
-        rm "${tempFile}" || return
-        chmod +x "${installFile}" || return
-        echo "       Updated to: ${ ${installFile} --version; }"
-    else
-        echo "No update available."
-    fi
-}
-
-# Boot rayvn with initial required libraries
-
-source rayvn.up 'rayvn/spinner' 'rayvn/terminal' 'rayvn/dependencies' 'valt/keys' 'valt/source' 'wardn/backup' \
-    'wardn/vault' 'wardn/source-bitwarden' || exit
+source rayvn.up 'rayvn/core' || exit
 
 main "$@"
