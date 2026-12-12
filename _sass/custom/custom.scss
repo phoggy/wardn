@@ -285,6 +285,14 @@ div.highlighter-rouge,
   background-color: var(--code-bg);
 }
 
+// Content for one theme only, e.g. a logo drawn for light or dark backgrounds: each theme's stylesheet hides the other's.
+// Only the active theme's stylesheet applies (see head_custom.html).
+@if $color-scheme == dark {
+  .only-light { display: none !important; }
+} @else {
+  .only-dark { display: none !important; }
+}
+
 .nav-footer-row {
   display: flex;
   align-items: baseline;
