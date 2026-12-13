@@ -25,20 +25,11 @@ jobs:
         with:
           ref: gh-pages
 
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.3'
-          bundler-cache: true
-
       - name: Configure Pages
-        id: pages
         uses: actions/configure-pages@v5
 
-      - name: Build with Jekyll
-        run: bundle exec jekyll build --baseurl "${{ steps.pages.outputs.base_path }}"
-        env:
-          JEKYLL_ENV: production
+      - name: Collect the site
+        run: mkdir _site && cp index.html 404.html _site/
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
