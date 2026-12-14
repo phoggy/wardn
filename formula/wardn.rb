@@ -1,5 +1,5 @@
 class Wardn < Formula
-  desc "Encrypted Bitwarden vault backup and restore using Age encryption"
+  desc "Now part of valt: shows the valt command for a wardn command"
   homepage "https://github.com/phoggy/wardn"
   url "{URL}"
   sha256 "{SHA256}"
@@ -9,8 +9,6 @@ class Wardn < Formula
 
   def install
     bin.install "bin/wardn"
-    (share/"wardn"/"lib").install Dir["lib/*.sh"]
-    (share/"wardn"/"etc").install Dir["etc/*"]
     (share/"wardn").install "rayvn.pkg"
   end
 
