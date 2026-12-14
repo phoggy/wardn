@@ -2,8 +2,8 @@
 
 projectName='wardn'
 projectDescription='Now part of valt, whose bitwarden source backs up Bitwarden vaults.'
-projectVersion='0.4.0'
-projectReleaseDate='2026-12-14 14:48:48 PST'
+projectVersion='0.4.0+'
+projectReleaseDate=''
 docsWorktree='../wardn-pages'
 
 # Note: rayvnPkg → rayvn-central/tap/rayvn, valtPkg → rayvn-central/tap/valt (the tap releases publish to)
